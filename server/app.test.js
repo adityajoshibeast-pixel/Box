@@ -144,3 +144,47 @@ test("admin can create an mp4 video item with b2 provider", async (t) => {
   assert.equal(data.provider, "b2");
   assert.equal(data.key, "test-key-123.mp4");
 });
+
+test("ask-us form validates input and accepts valid submissions", async (t) => {
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  // Invalid email
+  const badEmail = await fetch(`${base}/api/ask-us`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Rohan",
+      email: "not-an-email",
+      message: "Hello there!",
+    }),
+  });
+  assert.equal(badEmail.status, 400);
+
+  // Short message
+  const shortMsg = await fetch(`${base}/api/ask-us`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Rohan",
+      email: "rohan@example.com",
+      message: "Hi",
+    }),
+  });
+  assert.equal(shortMsg.status, 400);
+
+  // Valid submission (skips email send when credentials are not configured in test)
+  const valid = await fetch(`${base}/api/ask-us`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Rohan Sharma",
+      email: "rohan@example.com",
+      message: "Could you please add more study materials in the physics section?",
+    }),
+  });
+  assert.equal(valid.status, 200);
+  const data = await valid.json();
+  assert.equal(data.ok, true);
+});

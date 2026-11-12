@@ -4,13 +4,7 @@ import { api } from "../api.js";
 import TopBar from "../components/TopBar.jsx";
 import Watermark from "../components/Watermark.jsx";
 
-const TYPE_LABEL = {
-  link: "🔗 Link",
-  pdf: "📜 PDF",
-  img: "🖼️ Image",
-  mp4: "🎬 Video",
-  video: "🎬 Video",
-};
+const TYPE_LABEL = { link: "Link", pdf: "PDF", img: "Image", mp4: "Video", video: "Video" };
 
 export default function ViewerSubsection() {
   const { sectionId, subsectionId } = useParams();
@@ -58,7 +52,7 @@ export default function ViewerSubsection() {
           items.map((it) => (
             <button key={it.id} className="menu-btn" onClick={() => openItem(it)}>
               {it.title}
-              <span className="menu-btn-tag">{TYPE_LABEL[it.type] || "📁 Item"}</span>
+              <span className="menu-btn-tag">{TYPE_LABEL[it.type]}</span>
             </button>
           ))
         )}

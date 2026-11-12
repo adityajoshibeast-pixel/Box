@@ -31,6 +31,11 @@ export const api = {
     request("/subscribe", { method: "POST", body: JSON.stringify({ email, website }) }),
   unsubscribe: (token) =>
     request("/unsubscribe", { method: "POST", body: JSON.stringify({ token }) }),
+  askUs: ({ name, email, message, website = "" }) =>
+    request("/ask-us", {
+      method: "POST",
+      body: JSON.stringify({ name, email, message, website }),
+    }),
 
   // admin auth
   login: (password) => request("/admin/login", { method: "POST", body: JSON.stringify({ password }) }),

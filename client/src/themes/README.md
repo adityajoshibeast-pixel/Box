@@ -26,3 +26,4 @@ And in `client/src/App.jsx`, remove or disable `<HalloweenDecorations />`.
 
 Option 2 (Dynamic Switcher):
 The CSS is structured with clean class scoping (`.theme-halloween` or `.viewer-shell`), so you can toggle between themes easily.
+

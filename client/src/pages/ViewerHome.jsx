@@ -14,11 +14,6 @@ export default function ViewerHome() {
   return (
     <div className="page viewer-shell">
       <TopBar title="Resource Navigator" />
-      <section className="hero-copy" aria-labelledby="welcome-title">
-        <p className="hero-kicker">A curious little corner of the night</p>
-        <h2 id="welcome-title">Welcome to the <span>Resource Castle</span></h2>
-        <p>Follow the diyas, explore every chapter, and discover something bright this Diwali.</p>
-      </section>
       <div className="button-grid">
         {sections === null ? (
           <p className="hint">Loading…</p>
@@ -28,7 +23,6 @@ export default function ViewerHome() {
           sections.map((s) => (
             <Link key={s.id} to={`/s/${s.id}`} className="menu-btn">
               {s.title}
-              <span className="menu-btn-tag">🪔 Explore</span>
             </Link>
           ))
         )}

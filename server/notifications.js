@@ -484,4 +484,145 @@ async function sendDownloadNotification({ db, req, item }) {
   return sendWithZoho([message]);
 }
 
-module.exports = { sendNewItemNotification, sendDownloadNotification };
+function buildAskUsEmail({ name, email, messageText, req, from, to }) {
+  const now = new Date();
+  const location = getVisitorLocation(req);
+  const device = getDeviceDetails(req);
+  const ip = getClientIp(req);
+  const safeName = escapeHtml(name);
+  const safeEmail = escapeHtml(email);
+  const safeMessage = escapeHtml(messageText).replace(/\n/g, "<br>");
+  const indiaTime = new Intl.DateTimeFormat("en-IN", {
+    dateStyle: "full",
+    timeStyle: "long",
+    timeZone: "Asia/Kolkata",
+  }).format(now);
+
+  const text = [
+    "RESOURCE NAVIGATOR — NEW 'ASK US' MESSAGE",
+    "",
+    `From: ${name} <${email}>`,
+    `Received at: ${indiaTime}`,
+    `Location: ${location.label}`,
+    `IP: ${ip}`,
+    `Device: ${device.device} (${device.browser} on ${device.operatingSystem})`,
+    "",
+    "--- USER MESSAGE ---",
+    messageText,
+    "--------------------",
+    "",
+    `Reply directly to: ${email}`,
+  ].join("\n");
+
+  const html = `<!doctype html>
+    <html lang="en">
+      <head>
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <meta name="color-scheme" content="light only">
+        <style>@media only screen and (max-width:680px){.alert-card{border-radius:0!important}.alert-pad{padding-left:20px!important;padding-right:20px!important}}</style>
+      </head>
+      <body style="margin:0;padding:0;background:#f3f0f7;font-family:Arial,Helvetica,sans-serif;color:#25212f;-webkit-text-size-adjust:100%">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#f3f0f7">
+          <tr><td align="center" style="padding:32px 12px">
+            <table class="alert-card" role="presentation" width="640" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:640px;background:#ffffff;border-radius:18px;overflow:hidden;box-shadow:0 8px 28px rgba(48,35,71,.10)">
+              <tr><td class="alert-pad" style="padding:24px 34px;background:#5d3fad;color:#ffffff">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>
+                  <td><div style="font-size:18px;font-weight:700">Resource Navigator</div><div style="padding-top:4px;font-size:12px;color:#e7ddff">New "Ask Us" User Message</div></td>
+                  <td align="right"><div style="display:inline-block;padding:7px 12px;border-radius:999px;background:#ffffff;color:#5d3fad;font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase">Direct Inquiry</div></td>
+                </tr></table>
+              </td></tr>
+              <tr><td class="alert-pad" style="padding:28px 34px 20px">
+                <h1 style="margin:0 0 14px;font-size:22px;color:#25212f">You have a new message from ${safeName}</h1>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#faf8fc;border:1px solid #ebdff5;border-radius:12px;padding:12px 16px;margin-bottom:18px">
+                  <tr>
+                    <td style="padding:6px 0;font-size:14px;color:#6d647a;width:90px"><strong>Name:</strong></td>
+                    <td style="padding:6px 0;font-size:14px;color:#25212f;font-weight:600">${safeName}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:6px 0;font-size:14px;color:#6d647a"><strong>Email:</strong></td>
+                    <td style="padding:6px 0;font-size:14px;color:#5d3fad;font-weight:600"><a href="mailto:${safeEmail}" style="color:#5d3fad;text-decoration:none">${safeEmail}</a></td>
+                  </tr>
+                  <tr>
+                    <td style="padding:6px 0;font-size:14px;color:#6d647a"><strong>Time:</strong></td>
+                    <td style="padding:6px 0;font-size:13px;color:#494354">${indiaTime}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:6px 0;font-size:14px;color:#6d647a"><strong>Location:</strong></td>
+                    <td style="padding:6px 0;font-size:13px;color:#494354">${escapeHtml(location.label)} (${escapeHtml(ip)})</td>
+                  </tr>
+                </table>
+                <div style="font-size:13px;text-transform:uppercase;letter-spacing:.6px;font-weight:700;color:#5d3fad;margin-bottom:8px">Message:</div>
+                <div style="background:#ffffff;border:1px solid #e2d9ee;border-left:4px solid #5d3fad;border-radius:8px;padding:16px 18px;font-size:15px;line-height:1.7;color:#282333">
+                  ${safeMessage}
+                </div>
+                <div style="margin-top:22px">
+                  <a href="mailto:${safeEmail}?subject=Re: Your inquiry on Resource Navigator" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5d3fad;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700">Reply to ${safeName} &rarr;</a>
+                </div>
+              </td></tr>
+              <tr><td class="alert-pad" style="padding:16px 34px;background:#faf9fc;border-top:1px solid #eeeaf2;font-size:12px;color:#8b8294">
+                This inquiry was submitted via the Ask Us form on Resource Navigator.
+              </td></tr>
+            </table>
+            <p style="margin:16px 0 0;font-size:11px;color:#91899a">&copy; ${now.getFullYear()} Resource Navigator</p>
+          </td></tr>
+        </table>
+      </body>
+    </html>`;
+
+  return {
+    from,
+    to,
+    replyTo: `${name} <${email}>`,
+    subject: `Ask Us: Message from ${name} (${email}) | Resource Navigator`,
+    text,
+    html,
+  };
+}
+
+async function sendAskUsNotification({ req, name, email, message }) {
+  const recipients = getDownloadRecipients();
+  const canUseResend = resendIsConfigured();
+  const canUseZoho = zohoIsConfigured();
+
+  if (!recipients.length || (!canUseResend && !canUseZoho)) {
+    console.warn(
+      "Ask Us email skipped: add DOWNLOAD_NOTIFICATION_EMAIL and Resend or Zoho credentials."
+    );
+    return { sent: 0, skipped: true };
+  }
+
+  const emailMessage = buildAskUsEmail({
+    name,
+    email,
+    messageText: message,
+    req,
+    from: canUseResend
+      ? process.env.UPDATE_EMAIL_FROM
+      : process.env.ZOHO_FROM || `Resource Navigator <${process.env.ZOHO_EMAIL}>`,
+    to: recipients,
+  });
+
+  if (canUseResend) {
+    try {
+      return await sendWithResend([emailMessage]);
+    } catch (resendError) {
+      if (!canUseZoho) throw resendError;
+      console.error(
+        "Resend Ask Us alert failed; retrying with Zoho:",
+        resendError.message
+      );
+      emailMessage.from =
+        process.env.ZOHO_FROM || `Resource Navigator <${process.env.ZOHO_EMAIL}>`;
+      const result = await sendWithZoho([emailMessage]);
+      return { ...result, fallbackFrom: "resend" };
+    }
+  }
+
+  return sendWithZoho([emailMessage]);
+}
+
+module.exports = {
+  sendNewItemNotification,
+  sendDownloadNotification,
+  sendAskUsNotification,
+};

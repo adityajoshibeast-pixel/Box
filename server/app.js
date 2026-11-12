@@ -18,6 +18,7 @@ const { getPresignedUploadUrl, getPresignedDownloadUrl, deleteB2File } = require
 const {
   sendNewItemNotification,
   sendDownloadNotification,
+  sendAskUsNotification,
 } = require("./notifications");
 
 const app = express();
@@ -419,6 +420,67 @@ app.post("/api/unsubscribe", async (req, res, next) => {
     }
     await db.unsubscribe(token);
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// --------------------------------------------------
+// ASK US (User Direct Inquiries)
+// --------------------------------------------------
+
+const askUsAttempts = new Map();
+
+app.post("/api/ask-us", async (req, res, next) => {
+  try {
+    const name = String(req.body?.name || "").trim();
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const message = String(req.body?.message || "").trim();
+    const honeypot = String(req.body?.website || "").trim();
+    const ip = req.ip || req.socket?.remoteAddress || "unknown";
+    const now = Date.now();
+
+    if (honeypot) return res.status(200).json({ ok: true });
+
+    const recentAttempts = (askUsAttempts.get(ip) || []).filter(
+      (time) => now - time < 60 * 60 * 1000
+    );
+    if (recentAttempts.length >= 8) {
+      return res.status(429).json({ error: "Too many messages sent. Please try again later." });
+    }
+    askUsAttempts.set(ip, [...recentAttempts, now]);
+
+    if (!name || name.length < 2 || name.length > 80) {
+      return res.status(400).json({ error: "Please enter your name (at least 2 characters)." });
+    }
+
+    if (
+      !email ||
+      email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(email)
+    ) {
+      return res.status(400).json({ error: "Please enter a valid email address." });
+    }
+
+    if (!message || message.length < 5 || message.length > 4000) {
+      return res.status(400).json({ error: "Please enter your message (at least 5 characters)." });
+    }
+
+    if (typeof db.saveAskUsMessage === "function") {
+      await db
+        .saveAskUsMessage({
+          name,
+          email,
+          message,
+          ip,
+          userAgent: req.get("user-agent") || "unknown",
+        })
+        .catch((dbErr) => console.warn("Ask Us db save warning:", dbErr.message));
+    }
+
+    await sendAskUsNotification({ req, name, email, message });
+
+    res.status(200).json({ ok: true, message: "Your message has been sent successfully!" });
   } catch (err) {
     next(err);
   }

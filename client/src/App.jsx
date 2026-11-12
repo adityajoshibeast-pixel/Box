@@ -1,7 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { Routes, Route, Link, useLocation } from "react-router-dom";
 import UpdateSignup from "./components/UpdateSignup.jsx";
-import DiwaliDecorations from "./components/DiwaliDecorations.jsx";
 import {
   normalizeUsername,
   USERNAME_STORAGE_KEY,
@@ -39,12 +38,7 @@ export default function App() {
   };
 
   if (needsUsername && !username) {
-    return (
-      <div className="viewer-shell">
-        <DiwaliDecorations />
-        <UsernameGate onSave={saveUsername} />
-      </div>
-    );
+    return <UsernameGate onSave={saveUsername} />;
   }
 
   return (
@@ -52,7 +46,6 @@ export default function App() {
       value={{ username, requestUsernameChange: () => setEditingUsername(true) }}
     >
       <div className="app">
-        {!isAdmin && !isUnsubscribe && <DiwaliDecorations />}
         <Suspense fallback={<PageLoading />}>
           <Routes>
             <Route path="/" element={<ViewerHome />} />

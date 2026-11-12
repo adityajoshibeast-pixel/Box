@@ -319,4 +319,21 @@ module.exports = {
     );
     return result.modifiedCount > 0;
   },
+
+  // ---------- ask us messages ----------
+  async saveAskUsMessage({ name, email, message, ip, userAgent }) {
+    const c = await col("ask_us_messages");
+    const now = new Date();
+    const doc = {
+      _id: nanoid(),
+      name,
+      email,
+      message,
+      ip,
+      userAgent,
+      created_at: now,
+    };
+    await c.insertOne(doc);
+    return doc;
+  },
 };
