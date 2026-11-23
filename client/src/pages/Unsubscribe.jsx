@@ -28,7 +28,7 @@ export default function Unsubscribe() {
         <span className="unsubscribe-mark" aria-hidden="true">✦</span>
         <h1>{status === "done" ? "You’re unsubscribed" : "Update preferences"}</h1>
         {status === "done" ? (
-          <p>You won’t receive any more Resource Navigator update emails.</p>
+          <p>You won’t receive any more Keep In Box update emails.</p>
         ) : status === "invalid" ? (
           <p>This unsubscribe link is not valid.</p>
         ) : (
@@ -39,7 +39,7 @@ export default function Unsubscribe() {
             {status === "busy" ? "Updating…" : status === "error" ? "Try again" : "Unsubscribe"}
           </button>
         )}
-        <Link to="/">Back to Resource Navigator</Link>
+        <Link to="/">Back to Keep In Box</Link>
       </section>
     </main>
   );

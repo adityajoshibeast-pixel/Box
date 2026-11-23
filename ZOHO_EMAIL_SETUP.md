@@ -26,7 +26,7 @@ If MFA/TFA is not enabled, enable it for the Zoho account first. Then:
 1. Open [Zoho Accounts](https://accounts.zoho.com/).
 2. Go to **Security → App Passwords**.
 3. Select **Generate New Password**.
-4. Name it `Resource Navigator` and copy the generated password.
+4. Name it `Keep In Box` and copy the generated password.
 
 The App Password is displayed only once. Use it without spaces and never put
 the normal Zoho account password in this project.
@@ -38,7 +38,7 @@ In **Vercel → Project → Settings → Environment Variables**, add:
 ```env
 ZOHO_EMAIL=your-address@zohomail.com
 ZOHO_APP_PASSWORD=paste-the-generated-app-password
-ZOHO_FROM=Resource Navigator <your-address@zohomail.com>
+ZOHO_FROM=Keep In Box <your-address@zohomail.com>
 ZOHO_SMTP_HOST=smtp.zoho.com
 PUBLIC_APP_URL=https://your-project.vercel.app
 ```

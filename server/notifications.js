@@ -3,6 +3,23 @@ const nodemailer = require("nodemailer");
 const RESEND_ENDPOINT = "https://api.resend.com/emails/batch";
 const RESEND_BATCH_SIZE = 100;
 const ZOHO_BATCH_SIZE = 5;
+const BRAND_NAME = "Keep In Box";
+
+function brandedFrom(configuredFrom, fallbackAddress = "") {
+  const value = String(configuredFrom || fallbackAddress || "").trim();
+  if (!value) return "";
+  const addressMatch = value.match(/<([^<>]+)>/);
+  const address = (addressMatch ? addressMatch[1] : value).trim();
+  return address ? `${BRAND_NAME} <${address}>` : "";
+}
+
+function getZohoFrom() {
+  return brandedFrom(process.env.ZOHO_FROM, process.env.ZOHO_EMAIL);
+}
+
+function getResendFrom() {
+  return brandedFrom(process.env.UPDATE_EMAIL_FROM);
+}
 
 const TYPE_LABELS = {
   link: "Link",
@@ -74,24 +91,24 @@ function buildEmail({ subscriber, item, section, subsection, baseUrl, from }) {
   )}`;
   const title = escapeHtml(item.title);
   const safeType = escapeHtml(typeLabel);
-  const safeSection = escapeHtml(section?.title || "Resource Navigator");
+  const safeSection = escapeHtml(section?.title || BRAND_NAME);
   const safeSubsection = escapeHtml(subsection?.title || "Latest resources");
   const safeItemUrl = escapeHtml(itemUrl);
   const safeUnsubscribeUrl = escapeHtml(unsubscribeUrl);
 
   const text = [
-    "RESOURCE NAVIGATOR",
+    BRAND_NAME.toUpperCase(),
     "",
     "A new resource is ready for you.",
     "",
     `Title: ${item.title}`,
-    `Section: ${section?.title || "Resource Navigator"}`,
+    `Section: ${section?.title || BRAND_NAME}`,
     `Category: ${subsection?.title || "Latest resources"}`,
     `Type: ${typeLabel}`,
     "",
     `View resource: ${itemUrl}`,
     "",
-    "You are receiving this email because you subscribed to Resource Navigator updates.",
+    `You are receiving this email because you subscribed to ${BRAND_NAME} updates.`,
     `Unsubscribe: ${unsubscribeUrl}`,
   ].join("\n");
 
@@ -99,7 +116,7 @@ function buildEmail({ subscriber, item, section, subsection, baseUrl, from }) {
     from,
     replyTo: process.env.ZOHO_EMAIL || undefined,
     to: [subscriber.email],
-    subject: `New ${typeLabel}: ${item.title} | Resource Navigator`,
+    subject: `New ${typeLabel}: ${item.title} | ${BRAND_NAME}`,
     text,
     html: `<!doctype html>
       <html lang="en">
@@ -109,14 +126,14 @@ function buildEmail({ subscriber, item, section, subsection, baseUrl, from }) {
           <style>@media only screen and (max-width:620px){.email-card{border-radius:0!important}.email-pad{padding-left:22px!important;padding-right:22px!important}.detail-label{width:92px!important}}</style>
         </head>
         <body style="margin:0;padding:0;background:#f3f0f7;font-family:Arial,Helvetica,sans-serif;color:#25212f;-webkit-text-size-adjust:100%">
-          <div style="display:none;max-height:0;overflow:hidden;opacity:0">A new ${safeType.toLowerCase()} is now available in Resource Navigator.</div>
+          <div style="display:none;max-height:0;overflow:hidden;opacity:0">A new ${safeType.toLowerCase()} is now available in ${BRAND_NAME}.</div>
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#f3f0f7">
             <tr><td align="center" style="padding:32px 12px">
               <table class="email-card" role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:18px;overflow:hidden;box-shadow:0 8px 28px rgba(48,35,71,.10)">
                 <tr><td class="email-pad" style="padding:24px 34px;background:#5d3fad;color:#ffffff">
                   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>
-                    <td width="44" valign="middle"><div style="width:40px;height:40px;line-height:40px;text-align:center;border-radius:12px;background:#ffffff;color:#5d3fad;font-size:15px;font-weight:700">RN</div></td>
-                    <td valign="middle" style="padding-left:12px"><div style="font-size:17px;font-weight:700;letter-spacing:.1px">Resource Navigator</div><div style="padding-top:3px;font-size:12px;color:#e7ddff">Useful resources, delivered simply</div></td>
+                    <td width="44" valign="middle"><div style="width:40px;height:40px;line-height:40px;text-align:center;border-radius:12px;background:#ffffff;color:#5d3fad;font-size:11px;font-weight:700">KIB</div></td>
+                    <td valign="middle" style="padding-left:12px"><div style="font-size:17px;font-weight:700;letter-spacing:.1px">${BRAND_NAME}</div><div style="padding-top:3px;font-size:12px;color:#e7ddff">Useful resources, delivered simply</div></td>
                   </tr></table>
                 </td></tr>
                 <tr><td class="email-pad" style="padding:36px 34px 18px">
@@ -137,11 +154,11 @@ function buildEmail({ subscriber, item, section, subsection, baseUrl, from }) {
                   </td></tr></table>
                 </td></tr>
                 <tr><td class="email-pad" style="padding:20px 34px;background:#faf9fc;border-top:1px solid #eeeaf2">
-                  <p style="margin:0 0 7px;font-size:12px;line-height:1.6;color:#7b7485">You received this email because you subscribed to Resource Navigator updates.</p>
+                  <p style="margin:0 0 7px;font-size:12px;line-height:1.6;color:#7b7485">You received this email because you subscribed to ${BRAND_NAME} updates.</p>
                   <p style="margin:0;font-size:12px;line-height:1.6"><a href="${safeUnsubscribeUrl}" style="color:#5d3fad;text-decoration:underline">Unsubscribe from these updates</a></p>
                 </td></tr>
               </table>
-              <p style="margin:16px 0 0;font-size:11px;color:#91899a">&copy; ${new Date().getFullYear()} Resource Navigator</p>
+              <p style="margin:16px 0 0;font-size:11px;color:#91899a">&copy; ${new Date().getFullYear()} ${BRAND_NAME}</p>
             </td></tr>
           </table>
         </body>
@@ -282,7 +299,7 @@ function buildDownloadEmail({ item, section, subsection, req, from, to }) {
     )
     .join("");
   const text = [
-    "RESOURCE NAVIGATOR — DOWNLOAD ALERT",
+    `${BRAND_NAME.toUpperCase()} — DOWNLOAD ALERT`,
     "",
     "A file download was initiated.",
     "",
@@ -296,7 +313,7 @@ function buildDownloadEmail({ item, section, subsection, req, from, to }) {
   return {
     from,
     to,
-    subject: `Download alert: ${details.fileName} | Resource Navigator`,
+    subject: `Download alert: ${details.fileName} | ${BRAND_NAME}`,
     text,
     html: `<!doctype html>
       <html lang="en">
@@ -308,13 +325,13 @@ function buildDownloadEmail({ item, section, subsection, req, from, to }) {
         <body style="margin:0;padding:0;background:#f3f0f7;font-family:Arial,Helvetica,sans-serif;color:#25212f;-webkit-text-size-adjust:100%">
           <div style="display:none;max-height:0;overflow:hidden;opacity:0">${escapeHtml(
             details.fileName
-          )} was downloaded from Resource Navigator.</div>
+          )} was downloaded from ${BRAND_NAME}.</div>
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#f3f0f7">
             <tr><td align="center" style="padding:32px 12px">
               <table class="alert-card" role="presentation" width="660" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:660px;background:#ffffff;border-radius:18px;overflow:hidden;box-shadow:0 8px 28px rgba(48,35,71,.10)">
                 <tr><td class="alert-pad" style="padding:24px 34px;background:#25212f;color:#ffffff">
                   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>
-                    <td><div style="font-size:16px;font-weight:700">Resource Navigator</div><div style="padding-top:4px;font-size:12px;color:#cfc7d8">Owner notification</div></td>
+                    <td><div style="font-size:16px;font-weight:700">${BRAND_NAME}</div><div style="padding-top:4px;font-size:12px;color:#cfc7d8">Owner notification</div></td>
                     <td align="right"><div style="display:inline-block;padding:7px 11px;border-radius:999px;background:#5d3fad;color:#ffffff;font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase">Download alert</div></td>
                   </tr></table>
                 </td></tr>
@@ -340,9 +357,9 @@ function buildDownloadEmail({ item, section, subsection, req, from, to }) {
                   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;font-size:13px;line-height:1.5">${rows}</table>
                   <div style="margin-top:20px;padding:13px 15px;border-radius:10px;background:#fff8e8;border:1px solid #f0dfb3;color:#705b28;font-size:12px;line-height:1.6"><strong>Location note:</strong> Geographic details are approximate and depend on hosting and network information.</div>
                 </td></tr>
-                <tr><td class="alert-pad" style="padding:18px 34px;background:#faf9fc;border-top:1px solid #eeeaf2;font-size:11px;line-height:1.6;color:#8b8294">This is an automated owner alert from Resource Navigator. No action is required.</td></tr>
+                <tr><td class="alert-pad" style="padding:18px 34px;background:#faf9fc;border-top:1px solid #eeeaf2;font-size:11px;line-height:1.6;color:#8b8294">This is an automated owner alert from ${BRAND_NAME}. No action is required.</td></tr>
               </table>
-              <p style="margin:16px 0 0;font-size:11px;color:#91899a">&copy; ${now.getFullYear()} Resource Navigator</p>
+              <p style="margin:16px 0 0;font-size:11px;color:#91899a">&copy; ${now.getFullYear()} ${BRAND_NAME}</p>
             </td></tr>
           </table>
         </body>
@@ -426,9 +443,7 @@ async function sendNewItemNotification({ db, req, item }) {
       section,
       subsection,
       baseUrl,
-      from: zohoIsConfigured()
-        ? process.env.ZOHO_FROM || `Resource Navigator <${process.env.ZOHO_EMAIL}>`
-        : process.env.UPDATE_EMAIL_FROM,
+      from: zohoIsConfigured() ? getZohoFrom() : getResendFrom(),
     })
   );
 
@@ -456,9 +471,7 @@ async function sendDownloadNotification({ db, req, item }) {
     section,
     subsection,
     req,
-    from: canUseResend
-      ? process.env.UPDATE_EMAIL_FROM
-      : process.env.ZOHO_FROM || `Resource Navigator <${process.env.ZOHO_EMAIL}>`,
+    from: canUseResend ? getResendFrom() : getZohoFrom(),
     to: recipients,
   });
 
@@ -474,8 +487,7 @@ async function sendDownloadNotification({ db, req, item }) {
         "Resend download alert failed; retrying with Zoho:",
         resendError.message
       );
-      message.from =
-        process.env.ZOHO_FROM || `Resource Navigator <${process.env.ZOHO_EMAIL}>`;
+      message.from = getZohoFrom();
       const result = await sendWithZoho([message]);
       return { ...result, fallbackFrom: "resend" };
     }
@@ -499,7 +511,7 @@ function buildAskUsEmail({ name, email, messageText, req, from, to }) {
   }).format(now);
 
   const text = [
-    "RESOURCE NAVIGATOR — NEW 'ASK US' MESSAGE",
+    `${BRAND_NAME.toUpperCase()} — NEW 'ASK US' MESSAGE`,
     "",
     `From: ${name} <${email}>`,
     `Received at: ${indiaTime}`,
@@ -527,7 +539,7 @@ function buildAskUsEmail({ name, email, messageText, req, from, to }) {
             <table class="alert-card" role="presentation" width="640" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:640px;background:#ffffff;border-radius:18px;overflow:hidden;box-shadow:0 8px 28px rgba(48,35,71,.10)">
               <tr><td class="alert-pad" style="padding:24px 34px;background:#5d3fad;color:#ffffff">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>
-                  <td><div style="font-size:18px;font-weight:700">Resource Navigator</div><div style="padding-top:4px;font-size:12px;color:#e7ddff">New "Ask Us" User Message</div></td>
+                  <td><div style="font-size:18px;font-weight:700">${BRAND_NAME}</div><div style="padding-top:4px;font-size:12px;color:#e7ddff">New "Ask Us" User Message</div></td>
                   <td align="right"><div style="display:inline-block;padding:7px 12px;border-radius:999px;background:#ffffff;color:#5d3fad;font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase">Direct Inquiry</div></td>
                 </tr></table>
               </td></tr>
@@ -556,14 +568,14 @@ function buildAskUsEmail({ name, email, messageText, req, from, to }) {
                   ${safeMessage}
                 </div>
                 <div style="margin-top:22px">
-                  <a href="mailto:${safeEmail}?subject=Re: Your inquiry on Resource Navigator" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5d3fad;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700">Reply to ${safeName} &rarr;</a>
+                  <a href="mailto:${safeEmail}?subject=Re: Your inquiry on ${encodeURIComponent(BRAND_NAME)}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5d3fad;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700">Reply to ${safeName} &rarr;</a>
                 </div>
               </td></tr>
               <tr><td class="alert-pad" style="padding:16px 34px;background:#faf9fc;border-top:1px solid #eeeaf2;font-size:12px;color:#8b8294">
-                This inquiry was submitted via the Ask Us form on Resource Navigator.
+                This inquiry was submitted via the Ask Us form on ${BRAND_NAME}.
               </td></tr>
             </table>
-            <p style="margin:16px 0 0;font-size:11px;color:#91899a">&copy; ${now.getFullYear()} Resource Navigator</p>
+            <p style="margin:16px 0 0;font-size:11px;color:#91899a">&copy; ${now.getFullYear()} ${BRAND_NAME}</p>
           </td></tr>
         </table>
       </body>
@@ -573,7 +585,7 @@ function buildAskUsEmail({ name, email, messageText, req, from, to }) {
     from,
     to,
     replyTo: `${name} <${email}>`,
-    subject: `Ask Us: Message from ${name} (${email}) | Resource Navigator`,
+    subject: `Ask Us: Message from ${name} (${email}) | ${BRAND_NAME}`,
     text,
     html,
   };
@@ -596,9 +608,7 @@ async function sendAskUsNotification({ req, name, email, message }) {
     email,
     messageText: message,
     req,
-    from: canUseResend
-      ? process.env.UPDATE_EMAIL_FROM
-      : process.env.ZOHO_FROM || `Resource Navigator <${process.env.ZOHO_EMAIL}>`,
+    from: canUseResend ? getResendFrom() : getZohoFrom(),
     to: recipients,
   });
 
@@ -611,8 +621,7 @@ async function sendAskUsNotification({ req, name, email, message }) {
         "Resend Ask Us alert failed; retrying with Zoho:",
         resendError.message
       );
-      emailMessage.from =
-        process.env.ZOHO_FROM || `Resource Navigator <${process.env.ZOHO_EMAIL}>`;
+      emailMessage.from = getZohoFrom();
       const result = await sendWithZoho([emailMessage]);
       return { ...result, fallbackFrom: "resend" };
     }

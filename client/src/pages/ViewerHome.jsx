@@ -13,7 +13,7 @@ export default function ViewerHome() {
 
   return (
     <div className="page viewer-shell">
-      <TopBar title="Resource Navigator" />
+      <TopBar title="Keep In Box" />
       <div className="button-grid">
         {sections === null ? (
           <p className="hint">Loading…</p>

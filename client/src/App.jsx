@@ -92,8 +92,8 @@ function UsernameGate({ initialValue = "", onSave, onCancel, modal = false }) {
   return (
     <div className={`username-gate ${modal ? "username-gate-modal" : ""}`}>
       <form className="username-card" onSubmit={submit}>
-        <div className="username-mark" aria-hidden="true">RN</div>
-        <p className="username-eyebrow">Resource Navigator</p>
+        <div className="username-mark" aria-hidden="true">KIB</div>
+        <p className="username-eyebrow">Keep In Box</p>
         <h1>{modal ? "Change username" : "Welcome"}</h1>
         <p className="username-copy">
           {modal

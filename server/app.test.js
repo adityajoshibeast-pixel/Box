@@ -1,11 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const nodemailer = require("nodemailer");
 
 process.env.ADMIN_PASSWORD = "test-password";
 process.env.JWT_SECRET = "test-secret";
 process.env.NODE_ENV = "test";
 
 const db = require("./db");
+const notifications = require("./notifications");
 
 db.publishDueItems = async () => [];
 db.listSections = async () => [{ id: "section-1", title: "Section" }];
@@ -26,6 +28,127 @@ db.scheduleItem = async (id, publishAt) => {
 };
 
 const app = require("./app");
+
+test("all notification emails use the Keep In Box brand", async (t) => {
+  const envKeys = [
+    "RESEND_API_KEY",
+    "UPDATE_EMAIL_FROM",
+    "DOWNLOAD_NOTIFICATION_EMAIL",
+    "ZOHO_EMAIL",
+    "ZOHO_APP_PASSWORD",
+    "ZOHO_FROM",
+  ];
+  const previousEnv = Object.fromEntries(
+    envKeys.map((key) => [key, process.env[key]])
+  );
+  const previousFetch = global.fetch;
+  const previousCreateTransport = nodemailer.createTransport;
+  const batches = [];
+  const zohoMessages = [];
+
+  t.after(() => {
+    for (const key of envKeys) {
+      if (previousEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEnv[key];
+    }
+    global.fetch = previousFetch;
+    nodemailer.createTransport = previousCreateTransport;
+  });
+
+  process.env.RESEND_API_KEY = "test-key";
+  process.env.UPDATE_EMAIL_FROM =
+    "Resource Navigator <updates@example.com>";
+  process.env.DOWNLOAD_NOTIFICATION_EMAIL = "owner@example.com";
+  global.fetch = async (_url, options) => {
+    batches.push(JSON.parse(options.body));
+    return { ok: true, status: 200 };
+  };
+
+  const req = {
+    protocol: "https",
+    get: (name) => (name === "host" ? "keepinbox.example" : undefined),
+    headers: {},
+    body: { username: "Visitor" },
+  };
+  const notificationDb = {
+    listActiveSubscribers: async () => [
+      { email: "user@example.com", unsubscribe_token: "test-token" },
+    ],
+    getSubsection: async () => ({
+      id: "subsection-1",
+      section_id: "section-1",
+      title: "Category",
+    }),
+    getSection: async () => ({ id: "section-1", title: "Section" }),
+  };
+  const item = {
+    id: "item-1",
+    title: "Sample PDF",
+    type: "pdf",
+    subsection_id: "subsection-1",
+    original_name: "sample.pdf",
+  };
+
+  await notifications.sendNewItemNotification({
+    db: notificationDb,
+    req,
+    item,
+  });
+  await notifications.sendDownloadNotification({
+    db: notificationDb,
+    req,
+    item,
+  });
+  await notifications.sendAskUsNotification({
+    req,
+    name: "Test User",
+    email: "user@example.com",
+    message: "A question for the owner.",
+  });
+
+  const messages = batches.flat();
+  assert.equal(messages.length, 3);
+  for (const message of messages) {
+    assert.equal(message.from, "Keep In Box <updates@example.com>");
+    assert.match(message.subject, /Keep In Box/);
+    assert.doesNotMatch(
+      `${message.subject}\n${message.text}\n${message.html}`,
+      /Resource Navigator/i
+    );
+  }
+
+  process.env.RESEND_API_KEY = "";
+  delete process.env.UPDATE_EMAIL_FROM;
+  process.env.ZOHO_EMAIL = "account@example.com";
+  process.env.ZOHO_APP_PASSWORD = "test-password";
+  process.env.ZOHO_FROM = "Resource Navigator <zoho@example.com>";
+  nodemailer.createTransport = () => ({
+    sendMail: async (message) => zohoMessages.push(message),
+    close: () => {},
+  });
+
+  await notifications.sendNewItemNotification({
+    db: notificationDb,
+    req,
+    item,
+  });
+  await notifications.sendDownloadNotification({
+    db: notificationDb,
+    req,
+    item,
+  });
+  await notifications.sendAskUsNotification({
+    req,
+    name: "Test User",
+    email: "user@example.com",
+    message: "A question for the owner.",
+  });
+
+  assert.equal(zohoMessages.length, 3);
+  for (const message of zohoMessages) {
+    assert.equal(message.from, "Keep In Box <zoho@example.com>");
+  }
+});
 
 test("public navigation data is briefly CDN-cached", async (t) => {
   const server = app.listen(0);

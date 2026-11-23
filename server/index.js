@@ -233,4 +233,4 @@ if (fs.existsSync(CLIENT_DIST)) {
   app.get("*", (_req, res) => res.sendFile(path.join(CLIENT_DIST, "index.html")));
 }
 
-app.listen(PORT, () => console.log(`Menu app server running on port ${PORT}`));
+app.listen(PORT, () => console.log(`Keep In Box server running on port ${PORT}`));
