@@ -54,6 +54,12 @@ export async function uploadToR2(file, { onProgress, signal } = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let sentAnything = false;
+    // On very large (1 GB+) uploads, Chrome's xhr.upload.onprogress has been
+    // seen to report a `loaded` value lower than an earlier event for the
+    // SAME in-flight request (no new request is sent — confirmed in devtools:
+    // one presign + one PUT, no retry). So the bar never goes backwards; it
+    // only ever reports the highest byte count seen so far for this upload.
+    let maxLoaded = 0;
 
     const onAbortSignal = () => xhr.abort();
     const cleanup = () => signal?.removeEventListener("abort", onAbortSignal);
@@ -64,10 +70,11 @@ export async function uploadToR2(file, { onProgress, signal } = {}) {
 
     xhr.upload.onprogress = (event) => {
       if (!event.lengthComputable || event.total <= 0) return;
-      sentAnything = sentAnything || event.loaded > 0;
+      maxLoaded = Math.max(maxLoaded, event.loaded);
+      sentAnything = sentAnything || maxLoaded > 0;
       onProgress?.({
-        percent: Math.min(100, Math.round((event.loaded / event.total) * 100)),
-        loaded: event.loaded,
+        percent: Math.min(100, Math.round((maxLoaded / event.total) * 100)),
+        loaded: maxLoaded,
         total: event.total,
       });
     };
