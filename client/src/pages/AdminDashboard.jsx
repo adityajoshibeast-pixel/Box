@@ -153,6 +153,9 @@ export default function AdminDashboard() {
       <header className="admin-header">
         <h1>Admin Panel</h1>
         <div className="admin-header-actions">
+          <a href="/admin/schedule" className="btn btn-ghost">
+            Schedule
+          </a>
           <a href="/" target="_blank" rel="noreferrer" className="btn btn-ghost">
             View site
           </a>
@@ -427,6 +430,9 @@ function NewItemForm({ subsectionId, onAdded }) {
   const [storage, setStorage] = useState("");
   const selectedProvider = providers.find((provider) => provider.id === storage);
   const [publishChoice, setPublishChoice] = useState("public");
+  const [showCustomSchedule, setShowCustomSchedule] = useState(false);
+  const [customDate, setCustomDate] = useState("");
+  const [customTime, setCustomTime] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(null); // { percent, loaded, total }
   const [dragActive, setDragActive] = useState(false);
@@ -509,14 +515,23 @@ function NewItemForm({ subsectionId, onAdded }) {
     setBusy(true);
     try {
       let created;
-      const publicationFields = publishChoice === "schedule-minute"
-        ? { visibility: "private", publish_after_minutes: 1 }
-        : publishChoice.startsWith("schedule-")
-        ? {
-            visibility: "private",
-            publish_after_days: Number(publishChoice.replace("schedule-", "")),
-          }
-        : { visibility: publishChoice };
+      let publicationFields;
+      if (showCustomSchedule && customDate && customTime) {
+        const scheduledDate = new Date(`${customDate}T${customTime}`);
+        if (isNaN(scheduledDate.getTime()) || scheduledDate <= new Date()) {
+          setError("Please select a future date and time.");
+          submittingRef.current = false;
+          setBusy(false);
+          return;
+        }
+        publicationFields = { visibility: "private", publish_at: scheduledDate.toISOString() };
+      } else if (publishChoice === "schedule-minute") {
+        publicationFields = { visibility: "private", publish_after_minutes: 1 };
+      } else if (publishChoice.startsWith("schedule-")) {
+        publicationFields = { visibility: "private", publish_after_days: Number(publishChoice.replace("schedule-", "")) };
+      } else {
+        publicationFields = { visibility: publishChoice };
+      }
       if (type === "link") {
         created = await api.createItem(subsectionId, { title: title.trim(), type, url: url.trim() });
       } else {
@@ -569,6 +584,9 @@ function NewItemForm({ subsectionId, onAdded }) {
       setFile(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
       setPublishChoice("public");
+      setShowCustomSchedule(false);
+      setCustomDate("");
+      setCustomTime("");
       onAdded();
     } catch (err) {
       if (err instanceof UploadCancelledError) {
@@ -639,21 +657,51 @@ function NewItemForm({ subsectionId, onAdded }) {
         </div>
       )}
       {type !== "link" && (
-        <select
-          aria-label="Initial file visibility"
-          value={publishChoice}
-          onChange={(e) => setPublishChoice(e.target.value)}
-          disabled={busy}
-        >
-          <option value="public">Public now</option>
-          <option value="private">Keep private</option>
-          <option value="schedule-minute">Public in 1 minute (test)</option>
-          {Array.from({ length: 7 }, (_, index) => index + 1).map((days) => (
-            <option key={days} value={`schedule-${days}`}>
-              Public in {days} {days === 1 ? "day" : "days"}
-            </option>
-          ))}
-        </select>
+        <>
+          <select
+            aria-label="Initial file visibility"
+            value={publishChoice}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === "custom") {
+                setPublishChoice("public");
+                setShowCustomSchedule(true);
+              } else {
+                setPublishChoice(v);
+                setShowCustomSchedule(false);
+              }
+            }}
+            disabled={busy}
+          >
+            <option value="public">Public now</option>
+            <option value="private">Keep private</option>
+            <option value="schedule-minute">Public in 1 minute (test)</option>
+            {Array.from({ length: 7 }, (_, index) => index + 1).map((days) => (
+              <option key={days} value={`schedule-${days}`}>
+                Public in {days} {days === 1 ? "day" : "days"}
+              </option>
+            ))}
+            <option value="custom">Custom date & time...</option>
+          </select>
+          {showCustomSchedule && (
+            <div className="schedule-custom-form">
+              <input
+                type="date"
+                value={customDate}
+                onChange={(e) => setCustomDate(e.target.value)}
+                min={new Date().toISOString().slice(0, 10)}
+                disabled={busy}
+              />
+              <input
+                type="time"
+                value={customTime}
+                onChange={(e) => setCustomTime(e.target.value)}
+                disabled={busy}
+              />
+              <button className="btn btn-ghost" type="button" onClick={() => { setShowCustomSchedule(false); setCustomDate(""); setCustomTime(""); }}>Cancel</button>
+            </div>
+          )}
+        </>
       )}
       {type !== "link" && !uploading && (
         <div
@@ -752,6 +800,9 @@ function ItemRow({ item, onChanged }) {
   const { refresh } = useContext(StorageContext);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [showCustom, setShowCustom] = useState(false);
+  const [customDate, setCustomDate] = useState("");
+  const [customTime, setCustomTime] = useState("");
   const isFile = ["pdf", "img", "mp4", "video"].includes(item.type);
   const isPublic = item.visibility !== "private";
   const scheduledAt = item.scheduled_publish_at
@@ -796,6 +847,11 @@ function ItemRow({ item, onChanged }) {
   const setSchedule = async (event) => {
     const selection = event.target.value;
     if (!selection) return;
+    if (selection === "custom") {
+      setShowCustom(true);
+      event.target.value = "";
+      return;
+    }
     const isMinuteTest = selection === "minute";
     const days = Number(selection);
     setBusy(true);
@@ -816,6 +872,27 @@ function ItemRow({ item, onChanged }) {
     } finally {
       setBusy(false);
       event.target.value = "";
+    }
+  };
+
+  const submitCustomSchedule = async (e) => {
+    e.preventDefault();
+    if (!customDate || !customTime) { setMessage("Please select both date and time."); return; }
+    const dateObj = new Date(`${customDate}T${customTime}`);
+    if (isNaN(dateObj.getTime()) || dateObj <= new Date()) { setMessage("Please select a future date and time."); return; }
+    setBusy(true);
+    setMessage("");
+    try {
+      const updated = await api.scheduleItem(item.id, { date: dateObj.toISOString() });
+      setMessage(`Scheduled for ${new Date(updated.scheduled_publish_at).toLocaleString("en-US")}.`);
+      setShowCustom(false);
+      setCustomDate("");
+      setCustomTime("");
+      onChanged();
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -882,7 +959,16 @@ function ItemRow({ item, onChanged }) {
                 In {days} {days === 1 ? "day" : "days"}
               </option>
             ))}
+            <option value="custom">Custom date & time...</option>
           </select>
+          {showCustom && (
+            <form className="schedule-custom-form" onSubmit={submitCustomSchedule}>
+              <input type="date" value={customDate} onChange={(e) => setCustomDate(e.target.value)} min={new Date().toISOString().slice(0, 10)} required disabled={busy} />
+              <input type="time" value={customTime} onChange={(e) => setCustomTime(e.target.value)} required disabled={busy} />
+              <button className="btn btn-primary" type="submit" disabled={busy}>Set</button>
+              <button className="btn btn-ghost" type="button" onClick={() => { setShowCustom(false); setCustomDate(""); setCustomTime(""); }}>Cancel</button>
+            </form>
+          )}
           {scheduledAt && (
             <>
               <span className="scheduled-time">

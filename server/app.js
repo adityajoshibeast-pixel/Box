@@ -810,19 +810,23 @@ admin.post("/subsections/:id/items", async (req, res, next) => {
     const requestedVisibility = req.body.visibility === "private" ? "private" : "public";
     const publishAfterMinutes = Number(req.body.publish_after_minutes);
     const publishAfterDays = Number(req.body.publish_after_days);
+    const publishAt = req.body.publish_at;
     const hasMinuteSchedule = type !== "link" && publishAfterMinutes === 1;
     const hasDaySchedule =
       type !== "link" &&
       Number.isInteger(publishAfterDays) &&
       publishAfterDays >= 1 &&
       publishAfterDays <= 7;
-    const hasSchedule = hasMinuteSchedule || hasDaySchedule;
+    const hasCustomSchedule = type !== "link" && publishAt && !isNaN(new Date(publishAt).getTime()) && new Date(publishAt) > new Date();
+    const hasSchedule = hasMinuteSchedule || hasDaySchedule || hasCustomSchedule;
     const fields = {
       title: title.trim(),
       type,
       visibility: type === "link" ? "public" : hasSchedule ? "private" : requestedVisibility,
     };
-    if (hasSchedule) {
+    if (hasCustomSchedule) {
+      fields.scheduled_publish_at = new Date(publishAt);
+    } else if (hasMinuteSchedule || hasDaySchedule) {
       fields.scheduled_publish_at = new Date(
         Date.now() +
           (hasMinuteSchedule ? 60 * 1000 : publishAfterDays * 24 * 60 * 60 * 1000)
@@ -903,6 +907,16 @@ admin.put("/items/:id/visibility", async (req, res, next) => {
   }
 });
 
+admin.get("/scheduled-items", async (req, res, next) => {
+  try {
+    const items = await db.listScheduledItems();
+    res.set("Cache-Control", "private, no-store");
+    res.json(items);
+  } catch (err) {
+    next(err);
+  }
+});
+
 admin.put("/items/:id/schedule", async (req, res, next) => {
   try {
     const existing = await db.getItem(req.params.id, { includePrivate: true });
@@ -917,7 +931,18 @@ admin.put("/items/:id/schedule", async (req, res, next) => {
 
     const minutes = Number(req.body?.minutes);
     const days = Number(req.body?.days);
+    const customDate = req.body?.date;
     const isMinuteTest = minutes === 1;
+
+    if (customDate) {
+      const publishAt = new Date(customDate);
+      if (isNaN(publishAt.getTime()) || publishAt <= new Date()) {
+        return res.status(400).json({ error: "Schedule date must be in the future" });
+      }
+      const updated = await db.scheduleItem(req.params.id, publishAt);
+      return res.json(updated);
+    }
+
     if (!isMinuteTest && (!Number.isInteger(days) || days < 1 || days > 7)) {
       return res.status(400).json({ error: "Schedule must be between 1 and 7 days" });
     }

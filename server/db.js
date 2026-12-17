@@ -274,6 +274,30 @@ module.exports = {
 
     return published;
   },
+  async listScheduledItems() {
+    const items = await col("items");
+    const subsections = await col("subsections");
+    const sections = await col("sections");
+    const scheduled = await items
+      .find({ visibility: "private", scheduled_publish_at: { $exists: true } })
+      .sort({ scheduled_publish_at: 1 })
+      .toArray();
+    const subIds = [...new Set(scheduled.map((i) => i.subsection_id))];
+    const subs = await subsections.find({ _id: { $in: subIds } }).toArray();
+    const secIds = [...new Set(subs.map((s) => s.section_id))];
+    const secs = await sections.find({ _id: { $in: secIds } }).toArray();
+    const subMap = Object.fromEntries(subs.map((s) => [s._id, s]));
+    const secMap = Object.fromEntries(secs.map((s) => [s._id, s]));
+    return scheduled.map((item) => {
+      const sub = subMap[item.subsection_id];
+      const sec = sub ? secMap[sub.section_id] : null;
+      return {
+        ...toPublic(item),
+        subsection_title: sub?.title || null,
+        section_title: sec?.title || null,
+      };
+    });
+  },
   async deleteItem(id) {
     const c = await col("items");
     const row = await c.findOne({ _id: id });

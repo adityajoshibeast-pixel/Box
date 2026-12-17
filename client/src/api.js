@@ -68,6 +68,7 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ visibility }),
     }),
+  getScheduledItems: () => request("/admin/scheduled-items", { cache: "no-store" }),
   scheduleItem: (id, schedule) =>
     request(`/admin/items/${id}/schedule`, {
       method: "PUT",

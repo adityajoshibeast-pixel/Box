@@ -16,6 +16,7 @@ const ViewerSubsection = lazy(() => import("./pages/ViewerSubsection.jsx"));
 const ItemViewer = lazy(() => import("./pages/ItemViewer.jsx"));
 const AdminLogin = lazy(() => import("./pages/AdminLogin.jsx"));
 const AdminDashboard = lazy(() => import("./pages/AdminDashboard.jsx"));
+const VideoSchedule = lazy(() => import("./pages/VideoSchedule.jsx"));
 const Unsubscribe = lazy(() => import("./pages/Unsubscribe.jsx"));
 
 export default function App() {
@@ -54,6 +55,7 @@ export default function App() {
             <Route path="/item/:itemId" element={<ItemViewer />} />
             <Route path="/admin/login" element={<AdminLogin />} />
             <Route path="/admin" element={<AdminDashboard />} />
+            <Route path="/admin/schedule" element={<VideoSchedule />} />
             <Route path="/unsubscribe" element={<Unsubscribe />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
