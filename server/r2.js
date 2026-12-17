@@ -8,6 +8,7 @@ const {
   GetObjectCommand,
   HeadObjectCommand,
   DeleteObjectCommand,
+  ListObjectsV2Command,
 } = require("@aws-sdk/client-s3");
 const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 
@@ -115,11 +116,33 @@ async function deleteR2File(key) {
   }
 }
 
+// Include all completed objects in the bucket, not just items in MongoDB.
+async function getR2Usage() {
+  let usedBytes = 0;
+  let objectCount = 0;
+  const abortSignal = AbortSignal.timeout(8000);
+  let ContinuationToken;
+  for (;;) {
+    const page = await getClient().send(new ListObjectsV2Command({ Bucket: getBucket(), ContinuationToken }), { abortSignal });
+    for (const object of page.Contents || []) {
+      usedBytes += Number(object.Size) || 0;
+      objectCount++;
+    }
+    if (!page.IsTruncated) break;
+    if (!page.NextContinuationToken || page.NextContinuationToken === ContinuationToken) {
+      throw new Error("Cloudflare R2 returned incomplete listing pagination");
+    }
+    ContinuationToken = page.NextContinuationToken;
+  }
+  return { usedBytes, objectCount };
+}
+
 module.exports = {
   isR2Configured,
   getPresignedUploadUrl,
   getPresignedDownloadUrl,
   headR2File,
   deleteR2File,
+  getR2Usage,
   contentDisposition,
 };

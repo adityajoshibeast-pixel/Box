@@ -1,11 +1,46 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { R2_MAX_UPLOAD_BYTES, UploadCancelledError, uploadToR2 } from "../r2Upload.js";
+import { STORAGE_OPTIONS, UploadCancelledError, uploadToStorage } from "../r2Upload.js";
 import { api } from "../api.js";
 import { formatBytes, getStorage, Icon } from "../fileMeta.jsx";
 
 // Lets any part of the admin tree pop a short message.
 const ToastContext = createContext(() => {});
+const StorageContext = createContext({ providers: [], refresh: () => {} });
+
+// Storage budgets use decimal GB, matching provider pricing units.
+const formatStorage = (bytes) => bytes == null ? "—" : `${(bytes / 1e9).toLocaleString("en-US", { maximumFractionDigits: 3 })} GB`;
+
+function StorageOverview({ providers, loading, error, refresh }) {
+  return (
+    <section className="storage-overview" aria-label="Cloud storage usage">
+      <div className="storage-heading">
+        <h2>Storage overview</h2>
+        <button type="button" className="btn btn-ghost" disabled={loading} onClick={refresh}>{loading ? "Refreshing…" : "Refresh usage"}</button>
+      </div>
+      {error && <p className="storage-caption" role="alert">{error}</p>}
+      <div className="storage-grid">
+        {Object.entries(STORAGE_OPTIONS).map(([id, option]) => {
+          const usage = providers.find((provider) => provider.id === id);
+          const known = usage?.status === "ok";
+          const percent = known ? Math.min(100, (usage.usedBytes / usage.budgetBytes) * 100) : 0;
+          return (
+            <article className={`storage-card storage-card-${id}`} key={id}>
+              <div className="storage-card-title"><span className="storage-dot" />{option.label}</div>
+              {known ? <>
+                <strong className="storage-remaining">{formatStorage(usage.remainingBytes)} left</strong>
+                <div className="storage-track" role="progressbar" aria-label={`${option.label} storage budget used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}><span style={{ width: `${percent}%` }} /></div>
+                <div className="storage-details"><span>{formatStorage(usage.usedBytes)} used</span><span>{formatStorage(usage.budgetBytes)} budget</span></div>
+                {usage.usedBytes > usage.budgetBytes && <span className="storage-warning">Over budget — additional charges may apply.</span>}
+              </> : <p className="storage-caption">{usage?.status === "not_configured" ? "Not configured" : loading ? "Checking bucket usage…" : "Usage unavailable — refresh or check storage permissions."}</p>}
+            </article>
+          );
+        })}
+      </div>
+      <p className="storage-caption">Current bucket usage vs. reference budget, not an account-wide billing quota. Backblaze usage includes retained file versions.</p>
+    </section>
+  );
+}
 
 function Toast({ toast, onClose }) {
   useEffect(() => {
@@ -36,6 +71,27 @@ export default function AdminDashboard() {
   const [openSection, setOpenSection] = useState(null);
   const [openSubsection, setOpenSubsection] = useState(null);
   const [toast, setToast] = useState(null);
+  const [providers, setProviders] = useState([]);
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [storageError, setStorageError] = useState("");
+  const storageRequest = useRef(0);
+
+  const refreshStorage = useCallback(async () => {
+    const request = ++storageRequest.current;
+    setStorageLoading(true);
+    setStorageError("");
+    try {
+      const data = await api.getStorageUsage();
+      if (request === storageRequest.current) setProviders(data.providers || []);
+    } catch (err) {
+      if (request === storageRequest.current) {
+        setProviders([]);
+        setStorageError(`Could not read storage usage: ${err.message}`);
+      }
+    } finally {
+      if (request === storageRequest.current) setStorageLoading(false);
+    }
+  }, []);
 
   const showToast = useCallback((message, kind = "success") => {
     setToast({ message, kind, id: Date.now() });
@@ -60,13 +116,14 @@ export default function AdminDashboard() {
         else {
           setAuthed(true);
           loadSections();
+          refreshStorage();
         }
       })
       .catch((err) => {
         console.error("Auth check failed:", err);
         navigate("/admin/login");
       });
-  }, [navigate, loadSections]);
+  }, [navigate, loadSections, refreshStorage]);
 
   // A file dropped outside the upload area would otherwise make the browser
   // open it, leaving the admin panel (and killing any upload in progress).
@@ -91,6 +148,7 @@ export default function AdminDashboard() {
 
   return (
     <ToastContext.Provider value={showToast}>
+    <StorageContext.Provider value={{ providers, refresh: refreshStorage }}>
     <div className="page admin-page">
       <header className="admin-header">
         <h1>Admin Panel</h1>
@@ -103,6 +161,8 @@ export default function AdminDashboard() {
           </button>
         </div>
       </header>
+
+      <StorageOverview providers={providers} loading={storageLoading} error={storageError} refresh={refreshStorage} />
 
       <p className="hint">
         Sections are the buttons on the initial page. Each section contains subsections, and each
@@ -126,6 +186,7 @@ export default function AdminDashboard() {
       </div>
       <Toast toast={toast} onClose={closeToast} />
     </div>
+    </StorageContext.Provider>
     </ToastContext.Provider>
   );
 }
@@ -155,6 +216,7 @@ function NewThingForm({ placeholder, onAdd, small }) {
 }
 
 function SectionBlock({ section, isOpen, onToggle, onChanged, openSubsection, setOpenSubsection }) {
+  const { refresh } = useContext(StorageContext);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(section.title);
   const [subsections, setSubsections] = useState([]);
@@ -177,6 +239,7 @@ function SectionBlock({ section, isOpen, onToggle, onChanged, openSubsection, se
     if (!confirm(`Delete section "${section.title}" and everything inside it?`)) return;
     await api.deleteSection(section.id);
     onChanged();
+    refresh();
   };
 
   return (
@@ -248,6 +311,7 @@ function SectionBlock({ section, isOpen, onToggle, onChanged, openSubsection, se
 }
 
 function SubsectionBlock({ subsection, isOpen, onToggle, onChanged }) {
+  const { refresh } = useContext(StorageContext);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(subsection.title);
   const [items, setItems] = useState([]);
@@ -279,6 +343,7 @@ function SubsectionBlock({ subsection, isOpen, onToggle, onChanged }) {
     if (!confirm(`Delete subsection "${subsection.title}" and its items?`)) return;
     await api.deleteSubsection(subsection.id);
     onChanged();
+    refresh();
   };
 
   return (
@@ -354,10 +419,13 @@ function detectFileType(file) {
 
 function NewItemForm({ subsectionId, onAdded }) {
   const showToast = useContext(ToastContext);
+  const { providers, refresh } = useContext(StorageContext);
   const [title, setTitle] = useState("");
   const [type, setType] = useState("link");
   const [url, setUrl] = useState("");
   const [file, setFile] = useState(null);
+  const [storage, setStorage] = useState("");
+  const selectedProvider = providers.find((provider) => provider.id === storage);
   const [publishChoice, setPublishChoice] = useState("public");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(null); // { percent, loaded, total }
@@ -386,7 +454,7 @@ function NewItemForm({ subsectionId, onAdded }) {
       setFile(null);
       return setError("Only PDF, image, or video files can be uploaded.");
     }
-    if (picked.size > R2_MAX_UPLOAD_BYTES) {
+    if (picked.size > STORAGE_OPTIONS.r2.maxUploadBytes) {
       setFile(null);
       return setError(`The file is ${formatBytes(picked.size)}. The maximum size per upload is 5 GB.`);
     }
@@ -434,6 +502,8 @@ function NewItemForm({ subsectionId, onAdded }) {
     if (!title.trim()) return setError("A title is required.");
     if (type === "link" && !url.trim()) return setError("A URL is required.");
     if (type !== "link" && !file) return setError("Choose a file.");
+    if (type !== "link" && !storage) return setError("Select a storage provider.");
+    if (type !== "link" && selectedProvider?.configured === false) return setError(`${STORAGE_OPTIONS[storage].label} is not configured.`);
 
     submittingRef.current = true;
     setBusy(true);
@@ -450,14 +520,12 @@ function NewItemForm({ subsectionId, onAdded }) {
       if (type === "link") {
         created = await api.createItem(subsectionId, { title: title.trim(), type, url: url.trim() });
       } else {
-        // Every new file (PDF, image, video — any size) goes straight from the
-        // browser to Cloudflare R2. If that fails the error is shown as-is;
-        // there is no fallback to another storage. Files uploaded earlier to
-        // Backblaze B2 / Cloudinary / Vercel Blob stay where they are.
+        // Direct upload to the selected provider, without any fallback.
         const controller = new AbortController();
         abortRef.current = controller;
         setProgress({ percent: 0, loaded: 0, total: file.size });
-        const { key } = await uploadToR2(file, {
+        const { key } = await uploadToStorage(file, {
+          storage,
           signal: controller.signal,
           onProgress: setProgress,
         });
@@ -468,12 +536,12 @@ function NewItemForm({ subsectionId, onAdded }) {
             ...publicationFields,
             title: title.trim(),
             type,
-            storage: "r2",
+            storage,
             key,
             original_name: file.name,
           });
         } catch (saveErr) {
-          throw new Error(`The file was uploaded to R2, but the item could not be saved: ${saveErr.message}`);
+          throw new Error(`The file was uploaded to ${STORAGE_OPTIONS[storage].label}, but the item could not be saved: ${saveErr.message}`);
         }
       }
       if (created?.notification?.withheld) {
@@ -494,7 +562,7 @@ function NewItemForm({ subsectionId, onAdded }) {
       showToast(
         type === "link"
           ? `"${title.trim()}" was added.`
-          : `"${title.trim()}" was uploaded${created?.size ? ` (${formatBytes(created.size)})` : ""}.`
+          : `"${title.trim()}" was uploaded to ${STORAGE_OPTIONS[storage].label}${created?.size ? ` (${formatBytes(created.size)})` : ""}.`
       );
       setTitle("");
       setUrl("");
@@ -510,6 +578,7 @@ function NewItemForm({ subsectionId, onAdded }) {
         showToast(err.message, "error");
       }
     } finally {
+      if (type !== "link") refresh();
       abortRef.current = null;
       submittingRef.current = false;
       setBusy(false);
@@ -555,6 +624,19 @@ function NewItemForm({ subsectionId, onAdded }) {
           onChange={(e) => setUrl(e.target.value)}
           disabled={busy}
         />
+      )}
+      {type !== "link" && (
+        <div className="storage-picker">
+          <label htmlFor={`${fileInputId}-storage`}>Upload to</label>
+          <select id={`${fileInputId}-storage`} value={storage} onChange={(e) => { setStorage(e.target.value); setError(""); }} disabled={busy} required>
+            <option value="">Select storage provider</option>
+            {Object.entries(STORAGE_OPTIONS).map(([id, option]) => {
+              const usage = providers.find((provider) => provider.id === id);
+              return <option key={id} value={id} disabled={usage?.configured === false}>{option.label}{usage?.status === "ok" ? ` — ${formatStorage(usage.remainingBytes)} left` : usage?.configured === false ? " — not configured" : ""}</option>;
+            })}
+          </select>
+          {file && selectedProvider?.status === "ok" && file.size > selectedProvider.remainingBytes && <span className="storage-warning" role="status">This file exceeds the remaining reference budget; additional storage charges may apply.</span>}
+        </div>
       )}
       {type !== "link" && (
         <select
@@ -604,7 +686,7 @@ function NewItemForm({ subsectionId, onAdded }) {
                 <strong>
                   {dragActive ? "Drop it here" : `Drag and drop the ${FILE_KIND_LABEL[type]} file here`}
                 </strong>
-                <span>or click to select · maximum 5 GB</span>
+                <span>or click to select · maximum 5 {storage === "r2" ? "GiB" : "GB"}</span>
               </span>
             )}
           </label>
@@ -667,6 +749,7 @@ function NewItemForm({ subsectionId, onAdded }) {
 
 function ItemRow({ item, onChanged }) {
   const showToast = useContext(ToastContext);
+  const { refresh } = useContext(StorageContext);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const isFile = ["pdf", "img", "mp4", "video"].includes(item.type);
@@ -681,6 +764,7 @@ function ItemRow({ item, onChanged }) {
       await api.deleteItem(item.id);
       showToast(`"${item.title}" was deleted.`);
       onChanged();
+      refresh();
     } catch (error) {
       setMessage(`Could not delete: ${error.message}`);
     }
@@ -754,7 +838,7 @@ function ItemRow({ item, onChanged }) {
       <div className="tree-row item-row">
         <span className="item-type-tag">{item.type}</span>
         {isFile && getStorage(item) && (
-          <span className="item-type-tag" title="Storage">{getStorage(item)}</span>
+          <span className="item-type-tag" title="Storage">{STORAGE_OPTIONS[getStorage(item)]?.label || getStorage(item)}</span>
         )}
         <span className="tree-label">{item.title}</span>
         {isFile && item.size > 0 && <span className="item-size">{formatBytes(item.size)}</span>}

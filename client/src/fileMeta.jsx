@@ -25,7 +25,7 @@ export function formatBytes(bytes) {
   return `${amount.toFixed(digits)} ${units[index]}`;
 }
 
-// Where an item's file is kept. New uploads carry `storage: "r2"`; items made
+// Where an item's file is kept. New uploads carry `storage: "r2"` or `"b2"`; items made
 // before the move to Cloudflare R2 only have `provider`.
 export function getStorage(item) {
   return item?.storage || item?.provider || (item?.file_url ? "blob" : "");

@@ -41,13 +41,21 @@ process.env.B2_APPLICATION_KEY = "test-b2-secret";
 
 const r2 = require("./r2");
 const b2 = require("./b2");
+const realR2Usage = r2.getR2Usage;
+const realB2Usage = b2.getB2Usage;
 const r2Objects = new Map([["1700000000000-abcd1234-demo.mp4", { size: 1536 }]]);
 const deletedR2Keys = [];
 const deletedB2Keys = [];
+let b2UsageUnavailable = false;
 r2.headR2File = async (key) => r2Objects.get(key) || null;
 r2.deleteR2File = async (key) => deletedR2Keys.push(key);
 b2.deleteB2File = async (key) => deletedB2Keys.push(key);
-b2.headB2File = async (key) => (key === "old-notes.pdf" ? { size: 4096 } : null);
+b2.headB2File = async (key) => (key === "old-notes.pdf" ? { size: 4096 } : key === "new-b2-file.mp4" ? { size: 8192 } : null);
+r2.getR2Usage = async () => ({ usedBytes: 2e9, objectCount: 12 });
+b2.getB2Usage = async () => {
+  if (b2UsageUnavailable) throw new Error("test list denied");
+  return { usedBytes: 12e9, objectCount: 30 };
+};
 
 const app = require("./app");
 
@@ -294,7 +302,8 @@ test("R2 presign needs admin auth and returns a unique safe key", async (t) => {
   // A browser PUT cannot send SDK checksum parameters.
   assert.equal(uploadUrl.search.includes("checksum"), false);
 
-  // The old upload routes are gone.
+  // The old direct B2 and Blob routes remain gone; selected-provider uploads
+  // use the new shared endpoint instead.
   for (const path of ["/api/admin/b2/presign", "/api/admin/blob/token"]) {
     const removed = await fetch(`${base}${path}`, {
       method: "POST",
@@ -305,7 +314,73 @@ test("R2 presign needs admin auth and returns a unique safe key", async (t) => {
   }
 });
 
-test("new file items are stored on R2 only", async (t) => {
+test("selected provider presigns only the requested bucket", async (t) => {
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const cookie = await adminCookie(base);
+  const presign = (storage, auth = true) => fetch(`${base}/api/admin/storage/presign`, {
+    method: "POST", headers: { ...(auth ? { cookie } : {}), "content-type": "application/json" },
+    body: JSON.stringify({ storage, filename: "notes.pdf", contentType: "application/pdf" }),
+  });
+  assert.equal((await presign("b2", false)).status, 401);
+  assert.equal((await presign("unknown")).status, 400);
+  assert.equal((await presign(["b2"])).status, 400);
+  for (const storage of ["r2", "b2"]) {
+    const response = await presign(storage);
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.storage, storage);
+    const url = new URL(data.uploadUrl);
+    assert.match(url.host, storage === "r2" ? /r2\.cloudflarestorage\.com$/ : /backblazeb2\.com$/);
+    assert.match(`${url.host}${url.pathname}`, storage === "r2" ? /test-bucket/ : /legacy-bucket/);
+    assert.equal(url.search.includes("checksum"), false);
+  }
+});
+
+test("admin storage usage shows separate budgets and never treats an error as empty storage", async (t) => {
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const endpoint = `${base}/api/admin/storage/usage`;
+  assert.equal((await fetch(endpoint)).status, 401);
+  const cookie = await adminCookie(base);
+  const response = await fetch(endpoint, { headers: { cookie } });
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const { providers } = await response.json();
+  assert.equal(providers[0].usedBytes, 2e9);
+  assert.equal(providers[0].remainingBytes, 8e9);
+  assert.equal(providers[1].usedBytes, 12e9);
+  assert.equal(providers[1].remainingBytes, 0);
+  b2UsageUnavailable = true;
+  t.after(() => { b2UsageUnavailable = false; });
+  const failed = (await (await fetch(endpoint, { headers: { cookie } })).json()).providers;
+  assert.equal(failed[0].status, "ok");
+  assert.equal(failed[1].status, "unavailable");
+  assert.equal(failed[1].remainingBytes, null);
+});
+
+test("bucket usage scans all pages, including retained B2 versions", async (t) => {
+  const { S3Client, ListObjectsV2Command, ListObjectVersionsCommand } = require("@aws-sdk/client-s3");
+  const previousSend = S3Client.prototype.send;
+  t.after(() => { S3Client.prototype.send = previousSend; });
+  S3Client.prototype.send = async (command) => {
+    if (command instanceof ListObjectsV2Command) {
+      if (!command.input.ContinuationToken) return { Contents: [{ Size: 10 }, { Size: 20 }], IsTruncated: true, NextContinuationToken: "second" };
+      assert.equal(command.input.ContinuationToken, "second");
+      return { Contents: [{ Size: 30 }], IsTruncated: false };
+    }
+    assert.ok(command instanceof ListObjectVersionsCommand);
+    if (!command.input.KeyMarker) return { Versions: [{ Size: 100 }], DeleteMarkers: [{ Key: "old" }], IsTruncated: true, NextKeyMarker: "file", NextVersionIdMarker: "v1" };
+    assert.equal(command.input.KeyMarker, "file");
+    assert.equal(command.input.VersionIdMarker, "v1");
+    return { Versions: [{ Size: 200 }, { Size: 300 }], IsTruncated: false };
+  };
+  assert.deepEqual(await realR2Usage(), { usedBytes: 60, objectCount: 3 });
+  assert.deepEqual(await realB2Usage(), { usedBytes: 600, objectCount: 3 });
+});
+
+test("new file items are stored in their selected provider only", async (t) => {
   db.createItem = async (_subId, fields) => ({ id: "item-mp4", ...fields });
 
   const server = app.listen(0);
@@ -332,9 +407,15 @@ test("new file items are stored on R2 only", async (t) => {
   assert.equal(data.size, 1536);
   assert.equal(data.file_url, undefined);
 
-  // Nothing new may go to Backblaze B2, Cloudinary or Vercel Blob.
-  const viaB2 = await create({ provider: "b2", key: "test-key-123.mp4" });
-  assert.equal(viaB2.status, 400);
+  const viaB2 = await create({ storage: "b2", key: "new-b2-file.mp4" });
+  assert.equal(viaB2.status, 201);
+  const b2Data = await viaB2.json();
+  assert.equal(b2Data.storage, "b2");
+  assert.equal(b2Data.provider, "b2");
+  assert.equal(b2Data.size, 8192);
+  assert.equal((await create({ storage: "r2", key: "new-b2-file.mp4" })).status, 400);
+  assert.equal((await create({ storage: "b2", key: "1700000000000-abcd1234-demo.mp4" })).status, 400);
+  // Cloudinary and Vercel Blob remain legacy-only.
   const viaUrl = await create({ provider: "cloudinary", file_url: "https://res.cloudinary.com/x/a.mp4" });
   assert.equal(viaUrl.status, 400);
 
@@ -486,6 +567,18 @@ test("deleting or replacing an item removes its file from the right storage", as
   assert.equal((await replaced.json()).storage, "r2");
   assert.deepEqual(deletedB2Keys, ["old-notes.pdf"]);
   assert.deepEqual(deletedR2Keys, []);
+
+  deletedR2Keys.length = 0;
+  deletedB2Keys.length = 0;
+  const reverse = await fetch(`${base}/api/admin/items/r2-item`, {
+    method: "PUT",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ storage: "b2", key: "new-b2-file.mp4" }),
+  });
+  assert.equal(reverse.status, 200);
+  assert.equal((await reverse.json()).storage, "b2");
+  assert.deepEqual(deletedR2Keys, ["1-a-notes.pdf"]);
+  assert.deepEqual(deletedB2Keys, []);
 
   // Deleting a subsection also cleans up the files of the items inside it.
   deletedR2Keys.length = 0;

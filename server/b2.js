@@ -1,4 +1,4 @@
-const { S3Client, DeleteObjectCommand, PutObjectCommand, GetObjectCommand, HeadObjectCommand } = require("@aws-sdk/client-s3");
+const { S3Client, DeleteObjectCommand, PutObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectVersionsCommand } = require("@aws-sdk/client-s3");
 const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 
 const BUCKET = process.env.B2_BUCKET_NAME;
@@ -10,11 +10,18 @@ const client = new S3Client({
     accessKeyId: process.env.B2_KEY_ID,
     secretAccessKey: process.env.B2_APPLICATION_KEY,
   },
+  // Browser PUTs do not send AWS SDK-generated checksum parameters.
+  requestChecksumCalculation: "WHEN_REQUIRED",
+  responseChecksumValidation: "WHEN_REQUIRED",
 });
+
+function isB2Configured() {
+  return Boolean(process.env.B2_ENDPOINT && BUCKET && process.env.B2_KEY_ID && process.env.B2_APPLICATION_KEY);
+}
 
 // Returns a short-lived URL the browser can PUT the file to directly.
 async function getPresignedUploadUrl(key, contentType) {
-  if (!process.env.B2_ENDPOINT || !BUCKET) {
+  if (!isB2Configured()) {
     throw new Error("Backblaze B2 is not configured (missing B2_* env vars)");
   }
   const command = new PutObjectCommand({
@@ -81,10 +88,36 @@ async function uploadB2Buffer(key, buffer, contentType) {
   return { key };
 }
 
+// B2 retains older versions, including files hidden by a delete marker.
+// Count their stored bytes too; delete markers themselves contain no data.
+async function getB2Usage() {
+  if (!isB2Configured()) throw new Error("Backblaze B2 is not configured");
+  let usedBytes = 0;
+  let objectCount = 0;
+  const abortSignal = AbortSignal.timeout(8000);
+  let KeyMarker, VersionIdMarker;
+  for (;;) {
+    const page = await client.send(new ListObjectVersionsCommand({ Bucket: BUCKET, KeyMarker, VersionIdMarker }), { abortSignal });
+    for (const version of page.Versions || []) {
+      usedBytes += Number(version.Size) || 0;
+      objectCount++;
+    }
+    if (!page.IsTruncated) break;
+    if (!page.NextKeyMarker || (page.NextKeyMarker === KeyMarker && page.NextVersionIdMarker === VersionIdMarker)) {
+      throw new Error("Backblaze B2 returned incomplete listing pagination");
+    }
+    KeyMarker = page.NextKeyMarker;
+    VersionIdMarker = page.NextVersionIdMarker;
+  }
+  return { usedBytes, objectCount };
+}
+
 module.exports = {
   getPresignedUploadUrl,
   getPresignedDownloadUrl,
   deleteB2File,
   headB2File,
   uploadB2Buffer,
+  getB2Usage,
+  isB2Configured,
 };

@@ -80,9 +80,10 @@ export const api = {
   deleteItem: (id) => request(`/admin/items/${id}`, { method: "DELETE" }),
   reorderItem: (id, direction) =>
     request(`/admin/items/${id}/reorder`, { method: "POST", body: JSON.stringify({ direction }) }),
-  // r2 upload (the browser PUTs the file straight to Cloudflare R2)
-  getR2UploadUrl: (filename, contentType) =>
-    request("/admin/r2/presign", { method: "POST", body: JSON.stringify({ filename, contentType }) }),
+  // Private storage (browser PUTs directly to the selected provider).
+  getStorageUsage: () => request("/admin/storage/usage", { cache: "no-store" }),
+  getStorageUploadUrl: (storage, filename, contentType) =>
+    request("/admin/storage/presign", { method: "POST", body: JSON.stringify({ storage, filename, contentType }) }),
 
   // download tracking
   logDownload: (id, name) =>

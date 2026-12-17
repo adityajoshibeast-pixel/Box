@@ -13,18 +13,21 @@ const {
 const { deleteFile } = require("./blob");
 const { deleteCloudinaryFile } = require("./cloudinary");
 const { nanoid } = require("nanoid");
-// Backblaze B2 is legacy: kept only so files uploaded before the move to
-// Cloudflare R2 can still be opened and deleted. Nothing new is uploaded there.
 const {
+  isB2Configured,
+  getPresignedUploadUrl: getB2UploadUrl,
   getPresignedDownloadUrl: getB2DownloadUrl,
   deleteB2File,
   headB2File,
+  getB2Usage,
 } = require("./b2");
 const {
+  isR2Configured,
   getPresignedUploadUrl: getR2UploadUrl,
   getPresignedDownloadUrl: getR2DownloadUrl,
   headR2File,
   deleteR2File,
+  getR2Usage,
 } = require("./r2");
 const {
   sendNewItemNotification,
@@ -146,13 +149,27 @@ function getStorage(item) {
   return item.storage || item.provider || (item.file_url ? "blob" : null);
 }
 
-function isB2Configured() {
-  return Boolean(
-    process.env.B2_ENDPOINT &&
-      process.env.B2_BUCKET_NAME &&
-      process.env.B2_KEY_ID &&
-      process.env.B2_APPLICATION_KEY
-  );
+const UPLOAD_PROVIDERS = {
+  r2: { label: "Cloudflare R2", configured: isR2Configured, presign: getR2UploadUrl, head: headR2File, usage: getR2Usage, budgetEnv: "R2_STORAGE_BUDGET_GB" },
+  b2: { label: "Backblaze B2", configured: isB2Configured, presign: getB2UploadUrl, head: headB2File, usage: getB2Usage, budgetEnv: "B2_STORAGE_BUDGET_GB" },
+};
+
+function uploadProvider(storage) {
+  return typeof storage === "string" && Object.hasOwn(UPLOAD_PROVIDERS, storage) ? UPLOAD_PROVIDERS[storage] : null;
+}
+
+async function storageSummary(id, provider) {
+  const budgetGb = Number(process.env[provider.budgetEnv]);
+  const budgetBytes = (Number.isFinite(budgetGb) && budgetGb > 0 ? budgetGb : 10) * 1e9;
+  const result = { id, label: provider.label, budgetBytes, configured: provider.configured(), usedBytes: null, remainingBytes: null };
+  if (!result.configured) return { ...result, status: "not_configured" };
+  try {
+    const usage = await provider.usage();
+    return { ...result, ...usage, remainingBytes: Math.max(0, budgetBytes - usage.usedBytes), status: "ok", checkedAt: new Date().toISOString() };
+  } catch (error) {
+    console.warn(`${provider.label} usage lookup failed:`, error.message);
+    return { ...result, status: "unavailable" };
+  }
 }
 
 // Removes an item's file from wherever it actually lives. Each helper logs
@@ -221,30 +238,39 @@ function safeFilename(filename) {
   return cleaned || "file";
 }
 
-const R2_KEY_PATTERN = /^[A-Za-z0-9._-]{1,200}$/;
+const STORAGE_KEY_PATTERN = /^[A-Za-z0-9._-]{1,200}$/;
 
 /* =======================================================================
-   R2 PRESIGNED UPLOAD — the browser PUTs the file straight to Cloudflare R2
-   with this URL. Every new upload, of any size, goes through here; the old
-   Vercel Blob, Cloudinary and Backblaze B2 upload routes were removed.
+   PRESIGNED UPLOAD - the browser PUTs the file straight to the chosen
+   private storage provider. Preserve the previous R2 endpoint for clients.
    ======================================================================= */
-app.post("/api/admin/r2/presign", requireAdmin, async (req, res) => {
+async function presignUpload(req, res, storage) {
   try {
     const { filename, contentType } = req.body || {};
+    const provider = uploadProvider(storage);
+    if (!provider) return res.status(400).json({ error: "Select Cloudflare R2 or Backblaze B2" });
+    if (!provider.configured()) return res.status(503).json({ error: `${provider.label} is not configured` });
     if (!filename || typeof filename !== "string") {
       return res.status(400).json({ error: "filename is required" });
     }
     const key = `${Date.now()}-${nanoid(8)}-${safeFilename(filename)}`;
-    const { uploadUrl } = await getR2UploadUrl(
+    const { uploadUrl } = await provider.presign(
       key,
       typeof contentType === "string" && contentType ? contentType : undefined
     );
     res.set("Cache-Control", "no-store");
-    res.json({ uploadUrl, key });
+    res.json({ uploadUrl, key, storage });
   } catch (err) {
-    console.error("R2 presign error:", err);
+    console.error("Storage presign error:", err);
     res.status(500).json({ error: err.message || "Could not prepare the upload" });
   }
+}
+app.post("/api/admin/r2/presign", requireAdmin, (req, res) => presignUpload(req, res, "r2"));
+app.post("/api/admin/storage/presign", requireAdmin, (req, res) => presignUpload(req, res, req.body?.storage));
+app.get("/api/admin/storage/usage", requireAdmin, async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  const providers = await Promise.all(Object.entries(UPLOAD_PROVIDERS).map(([id, provider]) => storageSummary(id, provider)));
+  res.json({ providers });
 });
 
 // --------------------------------------------------
@@ -808,24 +834,24 @@ admin.post("/subsections/:id/items", async (req, res, next) => {
       }
       fields.url = url.trim();
     } else {
-      // Every new file lives on Cloudflare R2. The browser has already
-      // uploaded it with a presigned URL; confirm it really arrived before
-      // saving an item that would otherwise point at nothing.
+      // Confirm the file really arrived in the selected provider before saving.
       const storage = req.body.storage || req.body.provider;
-      if (storage !== "r2" || typeof key !== "string" || !R2_KEY_PATTERN.test(key)) {
+      const provider = uploadProvider(storage);
+      if (!provider || typeof key !== "string" || !STORAGE_KEY_PATTERN.test(key)) {
         return res.status(400).json({
-          error: `A ${type} file uploaded to Cloudflare R2 is required`,
+          error: `A ${type} file uploaded to Cloudflare R2 or Backblaze B2 is required`,
         });
       }
-      const uploaded = await headR2File(key);
+      if (!provider.configured()) return res.status(503).json({ error: `${provider.label} is not configured` });
+      const uploaded = await provider.head(key);
       if (!uploaded) {
         return res.status(400).json({
-          error: "The uploaded file was not found in Cloudflare R2. Please upload it again.",
+          error: `The uploaded file was not found in ${provider.label}. Please upload it again.`,
         });
       }
 
-      fields.storage = "r2";
-      fields.provider = "r2"; // mirror of `storage` for older code paths
+      fields.storage = storage;
+      fields.provider = storage; // mirror of `storage` for older code paths
       fields.key = key;
       fields.size = uploaded.size;
       fields.original_name = original_name || title;
@@ -940,24 +966,26 @@ admin.put("/items/:id", async (req, res, next) => {
         req.body.url.trim();
     }
 
-    // Replacing the file: the new one must already be on Cloudflare R2.
+    // Replacing the file: verify it in its selected provider before switching.
     const newStorage = req.body.storage || req.body.provider;
     const replacingFile =
-      existing.type !== "link" && req.body.key && req.body.key !== existing.key;
+      existing.type !== "link" && req.body.key && (req.body.key !== existing.key || newStorage !== getStorage(existing));
     if (replacingFile) {
-      if (newStorage !== "r2" || !R2_KEY_PATTERN.test(String(req.body.key))) {
+      const provider = uploadProvider(newStorage);
+      if (!provider || typeof req.body.key !== "string" || !STORAGE_KEY_PATTERN.test(req.body.key)) {
         return res.status(400).json({
-          error: "A replacement file uploaded to Cloudflare R2 is required",
+          error: "A replacement file uploaded to Cloudflare R2 or Backblaze B2 is required",
         });
       }
-      const uploaded = await headR2File(req.body.key);
+      if (!provider.configured()) return res.status(503).json({ error: `${provider.label} is not configured` });
+      const uploaded = await provider.head(req.body.key);
       if (!uploaded) {
         return res.status(400).json({
-          error: "The uploaded file was not found in Cloudflare R2. Please upload it again.",
+          error: `The uploaded file was not found in ${provider.label}. Please upload it again.`,
         });
       }
-      fields.storage = "r2";
-      fields.provider = "r2";
+      fields.storage = newStorage;
+      fields.provider = newStorage;
       fields.key = req.body.key;
       fields.size = uploaded.size;
       fields.original_name = req.body.original_name || existing.original_name;

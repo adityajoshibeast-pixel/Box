@@ -1,7 +1,9 @@
 import { api } from "./api.js";
 
-// Cloudflare R2 accepts at most 5 GiB in a single PUT request.
-export const R2_MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024;
+export const STORAGE_OPTIONS = {
+  r2: { label: "Cloudflare R2", maxUploadBytes: 5 * 1024 * 1024 * 1024 },
+  b2: { label: "Backblaze B2", maxUploadBytes: 5 * 1000 * 1000 * 1000 },
+};
 
 export class UploadCancelledError extends Error {
   constructor() {
@@ -11,7 +13,7 @@ export class UploadCancelledError extends Error {
 }
 
 // R2 answers errors with a small XML body: <Error><Code>…</Code><Message>…</Message></Error>
-function readR2Error(xhr) {
+function readStorageError(xhr) {
   try {
     const text = xhr.responseText || "";
     const code = text.match(/<Code>([^<]+)<\/Code>/)?.[1];
@@ -22,7 +24,7 @@ function readR2Error(xhr) {
   }
 }
 
-// Uploads a file straight from the browser to Cloudflare R2 with a presigned
+// Uploads a file straight from the browser to the selected storage with a presigned
 // PUT URL, so it never passes through the serverless function (which caps
 // request bodies at ~4.5 MB). Resolves with { key }.
 //
@@ -31,11 +33,13 @@ function readR2Error(xhr) {
 //
 // Any failure rejects with a readable Error. There is no silent fallback to
 // another storage provider.
-export async function uploadToR2(file, { onProgress, signal } = {}) {
+export async function uploadToStorage(file, { storage, onProgress, signal } = {}) {
+  const provider = STORAGE_OPTIONS[storage];
+  if (!provider) throw new Error("Select a storage provider.");
   if (!file) throw new Error("Choose a file.");
   if (file.size === 0) throw new Error("This file is empty (0 bytes).");
-  if (file.size > R2_MAX_UPLOAD_BYTES) {
-    throw new Error("The file is larger than 5 GB. R2 supports a maximum of 5 GB per upload.");
+  if (file.size > provider.maxUploadBytes) {
+    throw new Error(`${provider.label} supports a maximum of 5 ${storage === "r2" ? "GiB" : "GB"} per upload.`);
   }
   if (signal?.aborted) throw new UploadCancelledError();
 
@@ -43,13 +47,14 @@ export async function uploadToR2(file, { onProgress, signal } = {}) {
 
   let presigned;
   try {
-    presigned = await api.getR2UploadUrl(file.name, contentType);
+    presigned = await api.getStorageUploadUrl(storage, file.name, contentType);
   } catch (err) {
     throw new Error(`Could not start the upload: ${err.message}`);
   }
   if (signal?.aborted) throw new UploadCancelledError();
 
   const { uploadUrl, key } = presigned;
+  if (presigned.storage !== storage) throw new Error("The upload destination did not match your selection.");
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -83,16 +88,16 @@ export async function uploadToR2(file, { onProgress, signal } = {}) {
       cleanup();
       if (xhr.status >= 200 && xhr.status < 300) {
         onProgress?.({ percent: 100, loaded: file.size, total: file.size });
-        resolve({ key });
+        resolve({ key, storage });
         return;
       }
-      const detail = readR2Error(xhr);
+      const detail = readStorageError(xhr);
       const hint =
         xhr.status === 403
-          ? " The upload link has expired or the R2 credentials are incorrect."
+          ? ` The upload link has expired or the ${provider.label} credentials are incorrect.`
           : "";
       reject(
-        new Error(`R2 upload failed (HTTP ${xhr.status}${detail ? ` — ${detail}` : ""}).${hint}`)
+        new Error(`${provider.label} upload failed (HTTP ${xhr.status}${detail ? ` - ${detail}` : ""}).${hint}`)
       );
     };
 
@@ -101,8 +106,8 @@ export async function uploadToR2(file, { onProgress, signal } = {}) {
       reject(
         new Error(
           sentAnything
-            ? "The R2 upload stopped (network error). Check your internet connection and try again."
-            : "The R2 upload did not start (network/CORS error). Check that this site's origin and the PUT method are allowed by the R2 bucket CORS policy."
+            ? `The ${provider.label} upload stopped (network error). Check your internet connection and try again.`
+            : `The ${provider.label} upload did not start (network/CORS error). Check that this site's origin and the PUT method are allowed by the selected bucket CORS policy.`
         )
       );
     };
