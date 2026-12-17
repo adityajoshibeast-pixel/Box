@@ -33,11 +33,11 @@ export default function ViewerHome() {
         {error ? (
           <ErrorState text={error} onRetry={load} />
         ) : sections === null ? (
-          <SkeletonGrid label="Sections load ho rahe hain…" />
+          <SkeletonGrid label="Loading sections…" />
         ) : sections.length === 0 ? (
           <EmptyState
-            title="Abhi koi section nahi hai"
-            text="Admin panel se pehla section add karo, woh yahan dikhega."
+            title="There are no sections yet"
+            text="Add the first section from the Admin Panel, and it will appear here."
           />
         ) : (
           <div className="button-grid">

@@ -119,11 +119,11 @@ export default function ItemViewer() {
         <TopBar title="Not found" backTo="/" />
         <main className="viewer-main">
           <ErrorState
-            title="Yeh file nahi mili"
-            text="Ho sakta hai file hata di gayi ho ya abhi private ho."
+            title="This file could not be found"
+            text="The file may have been deleted or is currently private."
           >
             <Link to="/" className="btn btn-primary">
-              Home par jao
+              Go to home
             </Link>
           </ErrorState>
         </main>
@@ -137,7 +137,7 @@ export default function ItemViewer() {
       <div className="page viewer-shell item-page">
         <TopBar title="Loading…" backTo="/" />
         <main className="viewer-main" aria-busy="true">
-          <span className="sr-only" role="status">File load ho rahi hai…</span>
+          <span className="sr-only" role="status">Loading file…</span>
           <div className="file-card" aria-hidden="true">
             <span className="skeleton-block skeleton-icon" />
             <span className="skeleton-lines">
@@ -211,11 +211,11 @@ export default function ItemViewer() {
               />
             </div>
             <p className="viewer-help">
-              PDF yahan nahi dikh raha? Kuch phone browsers PDF ko page ke andar nahi kholte —{" "}
+              Can't see the PDF here? Some mobile browsers do not open PDFs within the page —{" "}
               <a href={viewUrl} target="_blank" rel="noopener noreferrer">
-                naye tab me kholo
+                open it in a new tab
               </a>{" "}
-              ya Download dabao.
+              or press Download.
             </p>
           </>
         ) : isVideo ? (
@@ -233,7 +233,7 @@ export default function ItemViewer() {
             </video>
             {mediaState === "error" && (
               <p className="viewer-media-error" role="alert">
-                Video yahan play nahi ho paya. Download karke dekho.
+                The video could not play here. Try downloading it.
               </p>
             )}
           </div>
@@ -241,14 +241,14 @@ export default function ItemViewer() {
           <div className={`viewer-stage img-frame ${mediaState === "loading" ? "is-loading" : ""}`}>
             {mediaState === "error" ? (
               <p className="viewer-media-error" role="alert">
-                Image load nahi ho payi. Naye tab me kholkar ya download karke dekho.
+                The image could not load. Open it in a new tab or download it.
               </p>
             ) : (
               <a
                 href={viewUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={`${item.title} — full size me kholo`}
+                aria-label={`${item.title} — open full size`}
               >
                 <img
                   src={viewUrl}
@@ -274,17 +274,17 @@ export default function ItemViewer() {
             onClick={(e) => e.stopPropagation()}
             onSubmit={confirmDownload}
           >
-            <h3 id="name-prompt-title">Apna naam daalo</h3>
+            <h3 id="name-prompt-title">Enter your name</h3>
             <p className="hint" id="name-prompt-hint">
-              Sirf ek baar poochenge — agli baar yaad rakh lenge.
+              We will ask only once and remember your name next time.
             </p>
             <label className="sr-only" htmlFor="name-prompt-input">
-              Tumhara naam
+              Your name
             </label>
             <input
               id="name-prompt-input"
               type="text"
-              placeholder="Tumhara naam"
+              placeholder="Your name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               maxLength={80}

@@ -4,7 +4,7 @@ import { R2_MAX_UPLOAD_BYTES, UploadCancelledError, uploadToR2 } from "../r2Uplo
 import { api } from "../api.js";
 import { formatBytes, getStorage, Icon } from "../fileMeta.jsx";
 
-// Lets any part of the admin tree pop a short message (e.g. "upload ho gaya").
+// Lets any part of the admin tree pop a short message.
 const ToastContext = createContext(() => {});
 
 function Toast({ toast, onClose }) {
@@ -105,11 +105,11 @@ export default function AdminDashboard() {
       </header>
 
       <p className="hint">
-        Sections = initial page ke buttons. Har section ke andar subsections, aur har subsection ke
-        andar items (link / PDF / image).
+        Sections are the buttons on the initial page. Each section contains subsections, and each
+        subsection contains items (link, PDF, or image).
       </p>
 
-      <NewThingForm placeholder="Naya section naam" onAdd={async (title) => { await api.createSection(title); loadSections(); }} />
+      <NewThingForm placeholder="New section name" onAdd={async (title) => { await api.createSection(title); loadSections(); }} />
 
       <div className="tree">
         {sections.map((s) => (
@@ -229,7 +229,7 @@ function SectionBlock({ section, isOpen, onToggle, onChanged, openSubsection, se
         <div className="tree-children">
           <NewThingForm
             small
-            placeholder="Naya subsection naam"
+            placeholder="New subsection name"
             onAdd={async (t) => { await api.createSubsection(section.id, t); loadSubs(); }}
           />
           {subsections.map((ss) => (
@@ -384,11 +384,11 @@ function NewItemForm({ subsectionId, onAdded }) {
     const detected = detectFileType(picked);
     if (!detected) {
       setFile(null);
-      return setError("Sirf PDF, image ya video file upload ho sakti hai.");
+      return setError("Only PDF, image, or video files can be uploaded.");
     }
     if (picked.size > R2_MAX_UPLOAD_BYTES) {
       setFile(null);
-      return setError(`File ${formatBytes(picked.size)} ki hai — ek upload me maximum 5 GB ja sakta hai.`);
+      return setError(`The file is ${formatBytes(picked.size)}. The maximum size per upload is 5 GB.`);
     }
     // Dropping a video while "PDF" is selected switches the type to match.
     if (detected !== type && !(detected === "mp4" && type === "video")) setType(detected);
@@ -420,7 +420,7 @@ function NewItemForm({ subsectionId, onAdded }) {
     const dropped = e.dataTransfer?.files;
     if (!dropped?.length) return;
     chooseFile(dropped[0]);
-    if (dropped.length > 1) setNotice("Ek baar me ek hi file — pehli file li gayi hai.");
+    if (dropped.length > 1) setNotice("Only one file can be selected at a time. The first file was selected.");
   };
 
   const cancelUpload = () => abortRef.current?.abort();
@@ -431,9 +431,9 @@ function NewItemForm({ subsectionId, onAdded }) {
     setError("");
     setNotice("");
     setProgress(null);
-    if (!title.trim()) return setError("Title chahiye.");
-    if (type === "link" && !url.trim()) return setError("URL chahiye.");
-    if (type !== "link" && !file) return setError("File chuno.");
+    if (!title.trim()) return setError("A title is required.");
+    if (type === "link" && !url.trim()) return setError("A URL is required.");
+    if (type !== "link" && !file) return setError("Choose a file.");
 
     submittingRef.current = true;
     setBusy(true);
@@ -473,28 +473,28 @@ function NewItemForm({ subsectionId, onAdded }) {
             original_name: file.name,
           });
         } catch (saveErr) {
-          throw new Error(`File R2 par upload ho gayi, lekin item save nahi hua: ${saveErr.message}`);
+          throw new Error(`The file was uploaded to R2, but the item could not be saved: ${saveErr.message}`);
         }
       }
       if (created?.notification?.withheld) {
         setNotice(
           created.scheduled_publish_at
-            ? `Item private hai aur ${new Date(created.scheduled_publish_at).toLocaleString("en-IN")} ko public hoga.`
-            : "Item private add ho gaya. Koi update email nahi bheja gaya."
+            ? `The item is private and will become public on ${new Date(created.scheduled_publish_at).toLocaleString("en-US")}.`
+            : "The item was added privately. No update email was sent."
         );
       } else if (created?.notification?.failed) {
-        setNotice("Item add ho gaya, lekin update emails send nahi ho paaye.");
+        setNotice("The item was added, but the update emails could not be sent.");
       } else if (created?.notification?.skipped) {
-        setNotice("Item add ho gaya. Update email service abhi configure nahi hai.");
+        setNotice("The item was added. The update email service is not configured yet.");
       } else if (created?.notification?.sent > 0) {
-        setNotice(`Item add ho gaya aur ${created.notification.sent} update email send hue.`);
+        setNotice(`The item was added and ${created.notification.sent} update emails were sent.`);
       } else {
-        setNotice("Item add ho gaya. Abhi koi active subscriber nahi hai.");
+        setNotice("The item was added. There are no active subscribers.");
       }
       showToast(
         type === "link"
-          ? `"${title.trim()}" add ho gaya.`
-          : `"${title.trim()}" upload ho gaya${created?.size ? ` (${formatBytes(created.size)})` : ""}.`
+          ? `"${title.trim()}" was added.`
+          : `"${title.trim()}" was uploaded${created?.size ? ` (${formatBytes(created.size)})` : ""}.`
       );
       setTitle("");
       setUrl("");
@@ -504,7 +504,7 @@ function NewItemForm({ subsectionId, onAdded }) {
       onAdded();
     } catch (err) {
       if (err instanceof UploadCancelledError) {
-        setNotice("Upload cancel kar diya gaya. Koi item add nahi hua.");
+        setNotice("The upload was cancelled. No item was added.");
       } else {
         setError(err.message);
         showToast(err.message, "error");
@@ -534,7 +534,7 @@ function NewItemForm({ subsectionId, onAdded }) {
     <form className="item-form" onSubmit={submit}>
       <input
         type="text"
-        placeholder="Button ka text"
+        placeholder="Button text"
         aria-label="Item title"
         value={title}
         onChange={(e) => setTitle(e.target.value)}
@@ -597,14 +597,14 @@ function NewItemForm({ subsectionId, onAdded }) {
             {file ? (
               <span className="dropzone-text">
                 <strong className="dropzone-filename">{file.name}</strong>
-                <span>{formatBytes(file.size)} · badalne ke liye click karo ya doosri file drop karo</span>
+                <span>{formatBytes(file.size)} · click to change or drop another file</span>
               </span>
             ) : (
               <span className="dropzone-text">
                 <strong>
-                  {dragActive ? "Yahan chhod do" : `${FILE_KIND_LABEL[type]} file yahan drag & drop karo`}
+                  {dragActive ? "Drop it here" : `Drag and drop the ${FILE_KIND_LABEL[type]} file here`}
                 </strong>
-                <span>ya click karke chuno · maximum 5 GB</span>
+                <span>or click to select · maximum 5 GB</span>
               </span>
             )}
           </label>
@@ -630,7 +630,7 @@ function NewItemForm({ subsectionId, onAdded }) {
             <span className="upload-progress-name" title={file?.name}>{file?.name}</span>
             <span className="upload-progress-numbers">
               {progress.saving
-                ? "Upload poora — item save ho raha hai…"
+                ? "Upload complete — saving item…"
                 : `${progress.percent}% · ${formatBytes(progress.loaded) || "0 MB"} / ${formatBytes(progress.total)}`}
             </span>
           </div>
@@ -679,10 +679,10 @@ function ItemRow({ item, onChanged }) {
     if (!confirm(`Delete "${item.title}"?`)) return;
     try {
       await api.deleteItem(item.id);
-      showToast(`"${item.title}" delete ho gaya.`);
+      showToast(`"${item.title}" was deleted.`);
       onChanged();
     } catch (error) {
-      setMessage(`Delete nahi ho paya: ${error.message}`);
+      setMessage(`Could not delete: ${error.message}`);
     }
   };
 
@@ -695,11 +695,11 @@ function ItemRow({ item, onChanged }) {
         isPublic ? "private" : "public"
       );
       if (updated?.notification?.failed) {
-        setMessage("Public ho gaya, lekin update email send nahi hua.");
+        setMessage("It became public, but the update email was not sent.");
       } else if (!isPublic && updated?.notification?.sent > 0) {
-        setMessage(`Public ho gaya; ${updated.notification.sent} update email send hue.`);
+        setMessage(`It became public; ${updated.notification.sent} update emails were sent.`);
       } else {
-        setMessage(isPublic ? "File private ho gayi." : "File public ho gayi.");
+        setMessage(isPublic ? "The file is now private." : "The file is now public.");
       }
       onChanged();
     } catch (error) {
@@ -722,9 +722,9 @@ function ItemRow({ item, onChanged }) {
         isMinuteTest ? { minutes: 1 } : days
       );
       setMessage(
-        `${isMinuteTest ? "1 minute" : `${days} ${days === 1 ? "day" : "days"}`} baad public hoga (${new Date(
+        `It will become public in ${isMinuteTest ? "1 minute" : `${days} ${days === 1 ? "day" : "days"}`} (${new Date(
           updated.scheduled_publish_at
-        ).toLocaleString("en-IN")}).`
+        ).toLocaleString("en-US")}).`
       );
       onChanged();
     } catch (error) {
@@ -740,7 +740,7 @@ function ItemRow({ item, onChanged }) {
     setMessage("");
     try {
       await api.scheduleItem(item.id, null);
-      setMessage("Schedule cancel ho gaya; file private rahegi.");
+      setMessage("The schedule was cancelled; the file will remain private.");
       onChanged();
     } catch (error) {
       setMessage(error.message);
@@ -802,7 +802,7 @@ function ItemRow({ item, onChanged }) {
           {scheduledAt && (
             <>
               <span className="scheduled-time">
-                Scheduled: {scheduledAt.toLocaleString("en-IN")}
+                Scheduled: {scheduledAt.toLocaleString("en-US")}
               </span>
               <button className="schedule-cancel" type="button" onClick={cancelSchedule} disabled={busy}>
                 Cancel

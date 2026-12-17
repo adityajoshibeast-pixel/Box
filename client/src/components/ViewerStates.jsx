@@ -31,7 +31,7 @@ export function EmptyState({ title, text, icon = "empty", children }) {
   );
 }
 
-export function ErrorState({ title = "Load nahi ho paya", text, onRetry, children }) {
+export function ErrorState({ title = "Could not load", text, onRetry, children }) {
   return (
     <div className="state-card state-card-error" role="alert">
       <span className="state-icon">
@@ -41,7 +41,7 @@ export function ErrorState({ title = "Load nahi ho paya", text, onRetry, childre
       {text && <p className="state-text">{text}</p>}
       {onRetry && (
         <button type="button" className="btn btn-primary" onClick={onRetry}>
-          Dobara try karo
+          Try again
         </button>
       )}
       {children}

@@ -5,7 +5,7 @@ export const R2_MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024;
 
 export class UploadCancelledError extends Error {
   constructor() {
-    super("Upload cancel ho gaya.");
+    super("Upload cancelled.");
     this.name = "UploadCancelledError";
   }
 }
@@ -32,10 +32,10 @@ function readR2Error(xhr) {
 // Any failure rejects with a readable Error. There is no silent fallback to
 // another storage provider.
 export async function uploadToR2(file, { onProgress, signal } = {}) {
-  if (!file) throw new Error("File chuno.");
-  if (file.size === 0) throw new Error("Yeh file khaali hai (0 bytes).");
+  if (!file) throw new Error("Choose a file.");
+  if (file.size === 0) throw new Error("This file is empty (0 bytes).");
   if (file.size > R2_MAX_UPLOAD_BYTES) {
-    throw new Error("File 5 GB se badi hai. R2 par ek upload me maximum 5 GB ja sakta hai.");
+    throw new Error("The file is larger than 5 GB. R2 supports a maximum of 5 GB per upload.");
   }
   if (signal?.aborted) throw new UploadCancelledError();
 
@@ -45,7 +45,7 @@ export async function uploadToR2(file, { onProgress, signal } = {}) {
   try {
     presigned = await api.getR2UploadUrl(file.name, contentType);
   } catch (err) {
-    throw new Error(`Upload shuru nahi ho paya: ${err.message}`);
+    throw new Error(`Could not start the upload: ${err.message}`);
   }
   if (signal?.aborted) throw new UploadCancelledError();
 
@@ -89,10 +89,10 @@ export async function uploadToR2(file, { onProgress, signal } = {}) {
       const detail = readR2Error(xhr);
       const hint =
         xhr.status === 403
-          ? " Upload link expire ho gaya ya R2 credentials galat hain."
+          ? " The upload link has expired or the R2 credentials are incorrect."
           : "";
       reject(
-        new Error(`R2 upload fail hua (HTTP ${xhr.status}${detail ? ` — ${detail}` : ""}).${hint}`)
+        new Error(`R2 upload failed (HTTP ${xhr.status}${detail ? ` — ${detail}` : ""}).${hint}`)
       );
     };
 
@@ -101,8 +101,8 @@ export async function uploadToR2(file, { onProgress, signal } = {}) {
       reject(
         new Error(
           sentAnything
-            ? "R2 upload beech me ruk gaya (network error). Internet check karke dobara try karo."
-            : "R2 upload start nahi hua (network / CORS error). Check karo ki R2 bucket ki CORS policy me is site ka origin aur PUT method allowed hai."
+            ? "The R2 upload stopped (network error). Check your internet connection and try again."
+            : "The R2 upload did not start (network/CORS error). Check that this site's origin and the PUT method are allowed by the R2 bucket CORS policy."
         )
       );
     };

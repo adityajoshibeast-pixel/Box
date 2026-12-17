@@ -15,7 +15,7 @@ This project supports switching between themes:
 
 ---
 
-## How to restore the Pastel Theme in the future (Future me kaise wapas layein):
+## How to restore the Pastel Theme in the future:
 
 Option 1 (Full Restore):
 Simply copy `client/src/themes/pastel.css` (or `client/src/index.css.backup-pastel`) back over `client/src/index.css`:

@@ -40,14 +40,14 @@ export default function ViewerSection() {
         {error ? (
           <ErrorState text={error} onRetry={load} />
         ) : subsections === null ? (
-          <SkeletonGrid label="Subsections load ho rahe hain…" />
+          <SkeletonGrid label="Loading subsections…" />
         ) : subsections.length === 0 ? (
           <EmptyState
-            title="Is section me abhi kuch nahi hai"
-            text="Jaise hi yahan kuch add hoga, woh is page par dikhega."
+            title="There is nothing in this section yet"
+            text="Newly added content will appear on this page."
           >
             <Link to="/" className="btn btn-ghost">
-              Sab sections dekho
+              View all sections
             </Link>
           </EmptyState>
         ) : (

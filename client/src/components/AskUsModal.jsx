@@ -51,7 +51,6 @@ export default function AskUsModal({ isOpen, onClose }) {
       setError("Please enter your name (at least 2 characters).");
       return;
     }
-
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(trimmedEmail)) {
       setError("Please enter a valid email address.");
       return;
@@ -207,3 +206,4 @@ export default function AskUsModal({ isOpen, onClose }) {
     </div>
   );
 }
+

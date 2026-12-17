@@ -56,14 +56,14 @@ export default function ViewerSubsection() {
         {error ? (
           <ErrorState text={error} onRetry={() => setAttempt((n) => n + 1)} />
         ) : items === null ? (
-          <SkeletonGrid label="Items load ho rahe hain…" />
+          <SkeletonGrid label="Loading items…" />
         ) : items.length === 0 ? (
           <EmptyState
-            title="Yahan abhi kuch nahi hai"
-            text="Naye PDF, video, image ya link add hote hi yahan dikhenge."
+            title="There is nothing here yet"
+            text="New PDFs, videos, images, and links will appear here."
           >
             <Link to={`/s/${sectionId}`} className="btn btn-ghost">
-              Wapas jao
+              Go back
             </Link>
           </EmptyState>
         ) : (
@@ -108,7 +108,7 @@ function ItemCard({ item }) {
     return (
       <a className="menu-btn menu-card" href={item.url} target="_blank" rel="noopener noreferrer">
         {content}
-        <span className="sr-only"> (naye tab me khulega)</span>
+        <span className="sr-only"> (opens in a new tab)</span>
       </a>
     );
   }
