@@ -17,6 +17,7 @@ export default function TopBar({ title, backTo }) {
               type="button"
               onClick={requestUsernameChange}
               title="Change username"
+              aria-label={`Username: ${username}. Change username`}
             >
               <span className="username-avatar" aria-hidden="true">
                 {username.charAt(0).toUpperCase()}
@@ -26,8 +27,8 @@ export default function TopBar({ title, backTo }) {
             </button>
           )}
           {backTo && (
-            <Link to={backTo} className="back-link">
-              &larr; Back
+            <Link to={backTo} className="back-link" aria-label="Back">
+              <span aria-hidden="true">&larr;</span> Back
             </Link>
           )}
           <h1 className="topbar-title">{title}</h1>

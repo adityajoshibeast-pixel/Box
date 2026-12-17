@@ -27,7 +27,38 @@ db.scheduleItem = async (id, publishAt) => {
   return { id, visibility: "private", scheduled_publish_at: publishAt };
 };
 
+// Storage: fake credentials are enough because presigning is a local
+// computation; the calls that would reach the network are stubbed.
+process.env.R2_ACCOUNT_ID = "test-account";
+process.env.R2_ACCESS_KEY_ID = "test-r2-key";
+process.env.R2_SECRET_ACCESS_KEY = "test-r2-secret";
+process.env.R2_BUCKET_NAME = "test-bucket";
+process.env.B2_ENDPOINT = "https://s3.us-east-005.backblazeb2.com";
+process.env.B2_REGION = "us-east-005";
+process.env.B2_BUCKET_NAME = "legacy-bucket";
+process.env.B2_KEY_ID = "test-b2-key";
+process.env.B2_APPLICATION_KEY = "test-b2-secret";
+
+const r2 = require("./r2");
+const b2 = require("./b2");
+const r2Objects = new Map([["1700000000000-abcd1234-demo.mp4", { size: 1536 }]]);
+const deletedR2Keys = [];
+const deletedB2Keys = [];
+r2.headR2File = async (key) => r2Objects.get(key) || null;
+r2.deleteR2File = async (key) => deletedR2Keys.push(key);
+b2.deleteB2File = async (key) => deletedB2Keys.push(key);
+b2.headB2File = async (key) => (key === "old-notes.pdf" ? { size: 4096 } : null);
+
 const app = require("./app");
+
+async function adminCookie(base) {
+  const login = await fetch(`${base}/api/admin/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ password: "test-password" }),
+  });
+  return login.headers.get("set-cookie").split(";")[0];
+}
 
 test("all notification emails use the Keep In Box brand", async (t) => {
   const envKeys = [
@@ -234,38 +265,235 @@ test("admin can schedule a file for one minute", async (t) => {
   assert.ok(scheduledAt.getTime() - before <= 61_000);
 });
 
-test("admin can create an mp4 video item with b2 provider", async (t) => {
+test("R2 presign needs admin auth and returns a unique safe key", async (t) => {
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const body = JSON.stringify({ filename: "My Notes (final).pdf", contentType: "application/pdf" });
+
+  const anonymous = await fetch(`${base}/api/admin/r2/presign`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+  assert.equal(anonymous.status, 401);
+
+  const cookie = await adminCookie(base);
+  const response = await fetch(`${base}/api/admin/r2/presign`, {
+    method: "POST",
+    headers: { cookie, "content-type": "application/json" },
+    body,
+  });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.match(data.key, /^\d{13}-[A-Za-z0-9_-]{8}-My_Notes_final_\.pdf$/);
+  const uploadUrl = new URL(data.uploadUrl);
+  assert.equal(uploadUrl.host, "test-account.r2.cloudflarestorage.com");
+  assert.equal(uploadUrl.pathname, `/test-bucket/${data.key}`);
+  assert.equal(uploadUrl.searchParams.get("X-Amz-Expires"), "3600");
+  // A browser PUT cannot send SDK checksum parameters.
+  assert.equal(uploadUrl.search.includes("checksum"), false);
+
+  // The old upload routes are gone.
+  for (const path of ["/api/admin/b2/presign", "/api/admin/blob/token"]) {
+    const removed = await fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body,
+    });
+    assert.equal(removed.status, 404);
+  }
+});
+
+test("new file items are stored on R2 only", async (t) => {
   db.createItem = async (_subId, fields) => ({ id: "item-mp4", ...fields });
 
   const server = app.listen(0);
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
+  const cookie = await adminCookie(base);
+  const create = (body) =>
+    fetch(`${base}/api/admin/subsections/sub-1/items`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ title: "Demo Video", type: "mp4", visibility: "private", ...body }),
+    });
 
-  const login = await fetch(`${base}/api/admin/login`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ password: "test-password" }),
+  const response = await create({
+    storage: "r2",
+    key: "1700000000000-abcd1234-demo.mp4",
+    original_name: "demo.mp4",
   });
-  const cookie = login.headers.get("set-cookie").split(";")[0];
-
-  const response = await fetch(`${base}/api/admin/subsections/sub-1/items`, {
-    method: "POST",
-    headers: { cookie, "content-type": "application/json" },
-    body: JSON.stringify({
-      title: "Demo Video",
-      type: "mp4",
-      provider: "b2",
-      key: "test-key-123.mp4",
-      original_name: "demo.mp4",
-      visibility: "public",
-    }),
-  });
-
   assert.equal(response.status, 201);
   const data = await response.json();
   assert.equal(data.type, "mp4");
-  assert.equal(data.provider, "b2");
-  assert.equal(data.key, "test-key-123.mp4");
+  assert.equal(data.storage, "r2");
+  assert.equal(data.key, "1700000000000-abcd1234-demo.mp4");
+  assert.equal(data.size, 1536);
+  assert.equal(data.file_url, undefined);
+
+  // Nothing new may go to Backblaze B2, Cloudinary or Vercel Blob.
+  const viaB2 = await create({ provider: "b2", key: "test-key-123.mp4" });
+  assert.equal(viaB2.status, 400);
+  const viaUrl = await create({ provider: "cloudinary", file_url: "https://res.cloudinary.com/x/a.mp4" });
+  assert.equal(viaUrl.status, 400);
+
+  // The upload must really be in the bucket.
+  const missing = await create({ storage: "r2", key: "1700000000000-abcd1234-missing.mp4" });
+  assert.equal(missing.status, 400);
+  assert.match((await missing.json()).error, /not found in Cloudflare R2/);
+});
+
+test("open redirects by storage and is never cached", async (t) => {
+  const items = {
+    "r2-item": { id: "r2-item", type: "pdf", storage: "r2", key: "1-a-notes.pdf", original_name: "My notes.pdf" },
+    "b2-item": { id: "b2-item", type: "pdf", provider: "b2", key: "old-notes.pdf", original_name: "old.pdf" },
+    "cloud-item": {
+      id: "cloud-item",
+      type: "img",
+      provider: "cloudinary",
+      file_url: "https://res.cloudinary.com/demo/image/upload/a.png",
+      download_url: "https://res.cloudinary.com/demo/image/upload/fl_attachment/a.png",
+    },
+    "blob-item": { id: "blob-item", type: "pdf", file_url: "https://x.public.blob.vercel-storage.com/a.pdf" },
+    "link-item": { id: "link-item", type: "link", url: "https://example.com" },
+  };
+  const previousGetItem = db.getItem;
+  db.getItem = async (id) => items[id] || null;
+  t.after(() => {
+    db.getItem = previousGetItem;
+  });
+
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const open = async (path) => {
+    const response = await fetch(`${base}/api/items/${path}`, { redirect: "manual" });
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    return response;
+  };
+
+  const r2View = await open("r2-item/open");
+  assert.equal(r2View.status, 302);
+  const r2ViewUrl = new URL(r2View.headers.get("location"));
+  assert.equal(r2ViewUrl.host, "test-account.r2.cloudflarestorage.com");
+  assert.equal(r2ViewUrl.pathname, "/test-bucket/1-a-notes.pdf");
+  assert.match(r2ViewUrl.searchParams.get("response-content-disposition"), /^inline; filename="My notes\.pdf"/);
+  assert.equal(r2ViewUrl.searchParams.get("response-content-type"), "application/pdf");
+
+  const r2Download = await open("r2-item/open?download=1");
+  assert.match(
+    new URL(r2Download.headers.get("location")).searchParams.get("response-content-disposition"),
+    /^attachment; filename="My notes\.pdf"/
+  );
+
+  const b2View = await open("b2-item/open");
+  assert.equal(b2View.status, 302);
+  const b2Url = new URL(b2View.headers.get("location"));
+  assert.match(b2Url.host, /backblazeb2\.com$/);
+  assert.match(b2Url.pathname, /old-notes\.pdf$/);
+  const b2Download = await open("b2-item/open?download=1");
+  assert.match(
+    new URL(b2Download.headers.get("location")).searchParams.get("response-content-disposition"),
+    /^attachment/
+  );
+
+  const cloudView = await open("cloud-item/open");
+  assert.equal(cloudView.headers.get("location"), items["cloud-item"].file_url);
+  const cloudDownload = await open("cloud-item/open?download=1");
+  assert.equal(cloudDownload.headers.get("location"), items["cloud-item"].download_url);
+
+  const blobView = await open("blob-item/open");
+  assert.equal(blobView.headers.get("location"), items["blob-item"].file_url);
+
+  assert.equal((await open("link-item/open")).status, 404);
+  assert.equal((await open("missing/open")).status, 404);
+
+  // The download-logging endpoint hands back the same kind of URL.
+  const logged = await fetch(`${base}/api/items/r2-item/download`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Visitor" }),
+  });
+  assert.equal(logged.status, 200);
+  const loggedUrl = new URL((await logged.json()).downloadUrl);
+  assert.equal(loggedUrl.host, "test-account.r2.cloudflarestorage.com");
+  assert.match(loggedUrl.searchParams.get("response-content-disposition"), /^attachment/);
+});
+
+test("older items get their file size looked up once and saved", async (t) => {
+  const rows = {
+    "b2-item": { id: "b2-item", type: "pdf", provider: "b2", key: "old-notes.pdf" },
+    "r2-item": { id: "r2-item", type: "mp4", storage: "r2", key: "1-b.mp4", size: 1536 },
+    "lost-item": { id: "lost-item", type: "pdf", provider: "b2", key: "gone.pdf" },
+  };
+  const saved = [];
+  const previousGetItem = db.getItem;
+  db.getItem = async (id) => rows[id] || null;
+  db.updateItem = async (id, fields) => saved.push({ id, ...fields });
+  t.after(() => {
+    db.getItem = previousGetItem;
+  });
+
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const get = async (id) => (await fetch(`${base}/api/items/${id}`)).json();
+
+  assert.equal((await get("b2-item")).size, 4096);
+  assert.equal((await get("r2-item")).size, 1536);
+  assert.equal((await get("lost-item")).size, undefined);
+  assert.deepEqual(saved, [{ id: "b2-item", size: 4096 }]);
+});
+
+test("deleting or replacing an item removes its file from the right storage", async (t) => {
+  const rows = {
+    "r2-item": { id: "r2-item", type: "pdf", storage: "r2", key: "1-a-notes.pdf" },
+    "b2-item": { id: "b2-item", type: "pdf", provider: "b2", key: "old-notes.pdf" },
+  };
+  const previousGetItem = db.getItem;
+  db.deleteItem = async (id) => rows[id] || null;
+  db.getItem = async (id) => rows[id] || null;
+  db.updateItem = async (id, fields) => ({ ...rows[id], ...fields });
+  db.deleteSubsection = async () => [rows["r2-item"], rows["b2-item"]];
+  t.after(() => {
+    db.getItem = previousGetItem;
+  });
+
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const cookie = await adminCookie(base);
+
+  deletedR2Keys.length = 0;
+  deletedB2Keys.length = 0;
+  for (const id of ["r2-item", "b2-item"]) {
+    const response = await fetch(`${base}/api/admin/items/${id}`, { method: "DELETE", headers: { cookie } });
+    assert.equal(response.status, 204);
+  }
+  assert.deepEqual(deletedR2Keys, ["1-a-notes.pdf"]);
+  assert.deepEqual(deletedB2Keys, ["old-notes.pdf"]);
+
+  // Replacing a legacy B2 file moves the item to R2 and removes the B2 object.
+  deletedR2Keys.length = 0;
+  deletedB2Keys.length = 0;
+  const replaced = await fetch(`${base}/api/admin/items/b2-item`, {
+    method: "PUT",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ storage: "r2", key: "1700000000000-abcd1234-demo.mp4" }),
+  });
+  assert.equal(replaced.status, 200);
+  assert.equal((await replaced.json()).storage, "r2");
+  assert.deepEqual(deletedB2Keys, ["old-notes.pdf"]);
+  assert.deepEqual(deletedR2Keys, []);
+
+  // Deleting a subsection also cleans up the files of the items inside it.
+  deletedR2Keys.length = 0;
+  deletedB2Keys.length = 0;
+  const cascade = await fetch(`${base}/api/admin/subsections/sub-1`, { method: "DELETE", headers: { cookie } });
+  assert.equal(cascade.status, 204);
+  assert.deepEqual(deletedR2Keys, ["1-a-notes.pdf"]);
+  assert.deepEqual(deletedB2Keys, ["old-notes.pdf"]);
 });
 
 test("ask-us form validates input and accepts valid submissions", async (t) => {

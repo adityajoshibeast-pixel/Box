@@ -1,7 +1,33 @@
-import { useEffect, useState, useCallback } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { uploadToB2 } from "../b2Upload.js";
+import { R2_MAX_UPLOAD_BYTES, UploadCancelledError, uploadToR2 } from "../r2Upload.js";
 import { api } from "../api.js";
+import { formatBytes, getStorage, Icon } from "../fileMeta.jsx";
+
+// Lets any part of the admin tree pop a short message (e.g. "upload ho gaya").
+const ToastContext = createContext(() => {});
+
+function Toast({ toast, onClose }) {
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = window.setTimeout(onClose, toast.kind === "error" ? 9000 : 5000);
+    return () => window.clearTimeout(timer);
+  }, [toast, onClose]);
+
+  return (
+    <div className="toast-region" aria-live="polite" aria-atomic="true">
+      {toast && (
+        <div className={`toast toast-${toast.kind}`} role={toast.kind === "error" ? "alert" : "status"}>
+          <span className="toast-mark" aria-hidden="true">{toast.kind === "error" ? "!" : "✓"}</span>
+          <span className="toast-text">{toast.message}</span>
+          <button type="button" className="toast-close" onClick={onClose} aria-label="Dismiss message">
+            ✕
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
@@ -9,6 +35,12 @@ export default function AdminDashboard() {
   const [sections, setSections] = useState([]);
   const [openSection, setOpenSection] = useState(null);
   const [openSubsection, setOpenSubsection] = useState(null);
+  const [toast, setToast] = useState(null);
+
+  const showToast = useCallback((message, kind = "success") => {
+    setToast({ message, kind, id: Date.now() });
+  }, []);
+  const closeToast = useCallback(() => setToast(null), []);
 
   const loadSections = useCallback(async () => {
     try {
@@ -36,6 +68,20 @@ export default function AdminDashboard() {
       });
   }, [navigate, loadSections]);
 
+  // A file dropped outside the upload area would otherwise make the browser
+  // open it, leaving the admin panel (and killing any upload in progress).
+  useEffect(() => {
+    const ignoreStrayDrop = (event) => {
+      if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("dragover", ignoreStrayDrop);
+    window.addEventListener("drop", ignoreStrayDrop);
+    return () => {
+      window.removeEventListener("dragover", ignoreStrayDrop);
+      window.removeEventListener("drop", ignoreStrayDrop);
+    };
+  }, []);
+
   if (authed !== true) return <div className="page"><p className="hint">Checking access…</p></div>;
 
   const logout = async () => {
@@ -44,6 +90,7 @@ export default function AdminDashboard() {
   };
 
   return (
+    <ToastContext.Provider value={showToast}>
     <div className="page admin-page">
       <header className="admin-header">
         <h1>Admin Panel</h1>
@@ -77,7 +124,9 @@ export default function AdminDashboard() {
           />
         ))}
       </div>
+      <Toast toast={toast} onClose={closeToast} />
     </div>
+    </ToastContext.Provider>
   );
 }
 
@@ -97,7 +146,7 @@ function NewThingForm({ placeholder, onAdd, small }) {
   };
   return (
     <form className={`inline-form ${small ? "inline-form-small" : ""}`} onSubmit={submit}>
-      <input type="text" placeholder={placeholder} value={value} onChange={(e) => setValue(e.target.value)} />
+      <input type="text" placeholder={placeholder} aria-label={placeholder} value={value} onChange={(e) => setValue(e.target.value)} />
       <button className="btn btn-primary" type="submit" disabled={busy}>
         Add
       </button>
@@ -133,8 +182,13 @@ function SectionBlock({ section, isOpen, onToggle, onChanged, openSubsection, se
   return (
     <div className="tree-node">
       <div className="tree-row">
-        <button className="tree-toggle" onClick={onToggle}>
-          {isOpen ? "▾" : "▸"}
+        <button
+          className="tree-toggle"
+          onClick={onToggle}
+          aria-expanded={isOpen}
+          aria-label={`${isOpen ? "Collapse" : "Expand"} ${title}`}
+        >
+          <span aria-hidden="true">{isOpen ? "▾" : "▸"}</span>
         </button>
         {editing ? (
           <input
@@ -143,21 +197,29 @@ function SectionBlock({ section, isOpen, onToggle, onChanged, openSubsection, se
             onChange={(e) => setTitle(e.target.value)}
             onBlur={saveTitle}
             onKeyDown={(e) => e.key === "Enter" && saveTitle()}
+            aria-label="Rename"
             autoFocus
           />
         ) : (
-          <span className="tree-label" onClick={() => setEditing(true)}>
+          <span
+            className="tree-label"
+            role="button"
+            tabIndex={0}
+            title="Rename"
+            onClick={() => setEditing(true)}
+            onKeyDown={(e) => e.key === "Enter" && setEditing(true)}
+          >
             {section.title}
           </span>
         )}
         <div className="tree-actions">
-          <button className="icon-btn" onClick={async () => { await api.reorderSection(section.id, "up"); onChanged(); }} title="Move up">
+          <button className="icon-btn" onClick={async () => { await api.reorderSection(section.id, "up"); onChanged(); }} title="Move up" aria-label={`Move ${section.title} up`}>
             ↑
           </button>
-          <button className="icon-btn" onClick={async () => { await api.reorderSection(section.id, "down"); onChanged(); }} title="Move down">
+          <button className="icon-btn" onClick={async () => { await api.reorderSection(section.id, "down"); onChanged(); }} title="Move down" aria-label={`Move ${section.title} down`}>
             ↓
           </button>
-          <button className="icon-btn danger" onClick={remove} title="Delete">
+          <button className="icon-btn danger" onClick={remove} title="Delete" aria-label={`Delete ${section.title}`}>
             ✕
           </button>
         </div>
@@ -222,8 +284,13 @@ function SubsectionBlock({ subsection, isOpen, onToggle, onChanged }) {
   return (
     <div className="tree-node tree-node-nested">
       <div className="tree-row">
-        <button className="tree-toggle" onClick={onToggle}>
-          {isOpen ? "▾" : "▸"}
+        <button
+          className="tree-toggle"
+          onClick={onToggle}
+          aria-expanded={isOpen}
+          aria-label={`${isOpen ? "Collapse" : "Expand"} ${title}`}
+        >
+          <span aria-hidden="true">{isOpen ? "▾" : "▸"}</span>
         </button>
         {editing ? (
           <input
@@ -232,17 +299,25 @@ function SubsectionBlock({ subsection, isOpen, onToggle, onChanged }) {
             onChange={(e) => setTitle(e.target.value)}
             onBlur={saveTitle}
             onKeyDown={(e) => e.key === "Enter" && saveTitle()}
+            aria-label="Rename"
             autoFocus
           />
         ) : (
-          <span className="tree-label" onClick={() => setEditing(true)}>
+          <span
+            className="tree-label"
+            role="button"
+            tabIndex={0}
+            title="Rename"
+            onClick={() => setEditing(true)}
+            onKeyDown={(e) => e.key === "Enter" && setEditing(true)}
+          >
             {subsection.title}
           </span>
         )}
         <div className="tree-actions">
-          <button className="icon-btn" onClick={async () => { await api.reorderSubsection(subsection.id, "up"); onChanged(); }}>↑</button>
-          <button className="icon-btn" onClick={async () => { await api.reorderSubsection(subsection.id, "down"); onChanged(); }}>↓</button>
-          <button className="icon-btn danger" onClick={remove}>✕</button>
+          <button className="icon-btn" title="Move up" aria-label={`Move ${subsection.title} up`} onClick={async () => { await api.reorderSubsection(subsection.id, "up"); onChanged(); }}>↑</button>
+          <button className="icon-btn" title="Move down" aria-label={`Move ${subsection.title} down`} onClick={async () => { await api.reorderSubsection(subsection.id, "down"); onChanged(); }}>↓</button>
+          <button className="icon-btn danger" title="Delete" aria-label={`Delete ${subsection.title}`} onClick={remove}>✕</button>
         </div>
       </div>
 
@@ -258,22 +333,99 @@ function SubsectionBlock({ subsection, isOpen, onToggle, onChanged }) {
   );
 }
 
+const ACCEPT_BY_TYPE = {
+  pdf: "application/pdf,.pdf",
+  img: "image/*",
+  mp4: "video/mp4,video/*",
+  video: "video/mp4,video/*",
+};
+
+const FILE_KIND_LABEL = { pdf: "PDF", img: "image", mp4: "video", video: "video" };
+
+// Works out which item type a picked / dropped file belongs to.
+function detectFileType(file) {
+  const mime = file.type || "";
+  const name = file.name.toLowerCase();
+  if (mime === "application/pdf" || name.endsWith(".pdf")) return "pdf";
+  if (mime.startsWith("image/")) return "img";
+  if (mime.startsWith("video/") || /\.(mp4|m4v|mov|webm|mkv)$/.test(name)) return "mp4";
+  return null;
+}
+
 function NewItemForm({ subsectionId, onAdded }) {
+  const showToast = useContext(ToastContext);
   const [title, setTitle] = useState("");
   const [type, setType] = useState("link");
   const [url, setUrl] = useState("");
   const [file, setFile] = useState(null);
   const [publishChoice, setPublishChoice] = useState("public");
   const [busy, setBusy] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(null);
+  const [progress, setProgress] = useState(null); // { percent, loaded, total }
+  const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const abortRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const dragDepth = useRef(0);
+  const fileInputId = useId();
+
+  // Leaving the form (e.g. collapsing the subsection) stops a running upload
+  // instead of letting it finish with nowhere to report to.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const chooseFile = (picked) => {
+    setError("");
+    setNotice("");
+    if (!picked) return setFile(null);
+    const detected = detectFileType(picked);
+    if (!detected) {
+      setFile(null);
+      return setError("Sirf PDF, image ya video file upload ho sakti hai.");
+    }
+    if (picked.size > R2_MAX_UPLOAD_BYTES) {
+      setFile(null);
+      return setError(`File ${formatBytes(picked.size)} ki hai — ek upload me maximum 5 GB ja sakta hai.`);
+    }
+    // Dropping a video while "PDF" is selected switches the type to match.
+    if (detected !== type && !(detected === "mp4" && type === "video")) setType(detected);
+    setFile(picked);
+  };
+
+  const changeType = (nextType) => {
+    setType(nextType);
+    setError("");
+    if (file && nextType !== "link" && detectFileType(file) !== nextType) setFile(null);
+  };
+
+  const onDragEnter = (e) => {
+    e.preventDefault();
+    if (busy) return;
+    dragDepth.current += 1;
+    setDragActive(true);
+  };
+  const onDragLeave = (e) => {
+    e.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragActive(false);
+  };
+  const onDrop = (e) => {
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragActive(false);
+    if (busy) return;
+    const dropped = e.dataTransfer?.files;
+    if (!dropped?.length) return;
+    chooseFile(dropped[0]);
+    if (dropped.length > 1) setNotice("Ek baar me ek hi file — pehli file li gayi hai.");
+  };
+
+  const cancelUpload = () => abortRef.current?.abort();
 
   const submit = async (e) => {
     e.preventDefault();
     setError("");
     setNotice("");
-    setUploadProgress(null);
+    setProgress(null);
     if (!title.trim()) return setError("Title chahiye.");
     if (type === "link" && !url.trim()) return setError("URL chahiye.");
     if (type !== "link" && !file) return setError("File chuno.");
@@ -292,25 +444,31 @@ function NewItemForm({ subsectionId, onAdded }) {
       if (type === "link") {
         created = await api.createItem(subsectionId, { title: title.trim(), type, url: url.trim() });
       } else {
-        // All new file uploads (PDF, Image, MP4 Video) go straight to Backblaze B2.
-        // Existing files on Vercel Blob / Cloudinary remain safely stored and fully accessible.
-        let fields;
+        // Every new file (PDF, image, video — any size) goes straight from the
+        // browser to Cloudflare R2. If that fails the error is shown as-is;
+        // there is no fallback to another storage. Files uploaded earlier to
+        // Backblaze B2 / Cloudinary / Vercel Blob stay where they are.
+        const controller = new AbortController();
+        abortRef.current = controller;
+        setProgress({ percent: 0, loaded: 0, total: file.size });
+        const { key } = await uploadToR2(file, {
+          signal: controller.signal,
+          onProgress: setProgress,
+        });
+        abortRef.current = null;
+        setProgress({ percent: 100, loaded: file.size, total: file.size, saving: true });
         try {
-          const { key } = await uploadToB2(file, (percent) => {
-            setUploadProgress(percent);
-          });
-          fields = {
+          created = await api.createItem(subsectionId, {
             ...publicationFields,
             title: title.trim(),
             type,
-            provider: "b2",
+            storage: "r2",
             key,
             original_name: file.name,
-          };
-        } catch (b2Err) {
-          throw new Error(`Backblaze B2 upload failed: ${b2Err.message}. Please retry or check B2 credentials.`);
+          });
+        } catch (saveErr) {
+          throw new Error(`File R2 par upload ho gayi, lekin item save nahi hua: ${saveErr.message}`);
         }
-        created = await api.createItem(subsectionId, fields);
       }
       if (created?.notification?.withheld) {
         setNotice(
@@ -327,41 +485,68 @@ function NewItemForm({ subsectionId, onAdded }) {
       } else {
         setNotice("Item add ho gaya. Abhi koi active subscriber nahi hai.");
       }
+      showToast(
+        type === "link"
+          ? `"${title.trim()}" add ho gaya.`
+          : `"${title.trim()}" upload ho gaya${created?.size ? ` (${formatBytes(created.size)})` : ""}.`
+      );
       setTitle("");
       setUrl("");
       setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setPublishChoice("public");
       onAdded();
     } catch (err) {
-      setError(err.message);
+      if (err instanceof UploadCancelledError) {
+        setNotice("Upload cancel kar diya gaya. Koi item add nahi hua.");
+      } else {
+        setError(err.message);
+        showToast(err.message, "error");
+      }
     } finally {
+      abortRef.current = null;
       setBusy(false);
-      setUploadProgress(null);
+      setProgress(null);
     }
   };
 
+  const uploading = busy && progress !== null;
+
+  // Closing or reloading the tab mid-upload would lose it, so ask first.
+  useEffect(() => {
+    if (!uploading) return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [uploading]);
+
   return (
     <form className="item-form" onSubmit={submit}>
-      <input type="text" placeholder="Button ka text" value={title} onChange={(e) => setTitle(e.target.value)} />
-      <select value={type} onChange={(e) => setType(e.target.value)}>
+      <input
+        type="text"
+        placeholder="Button ka text"
+        aria-label="Item title"
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        disabled={busy}
+      />
+      <select aria-label="Item type" value={type} onChange={(e) => changeType(e.target.value)} disabled={busy}>
         <option value="link">Link</option>
         <option value="pdf">PDF</option>
         <option value="img">Image</option>
         <option value="mp4">MP4 Video</option>
       </select>
-      {type === "link" ? (
-        <input type="url" placeholder="https://…" value={url} onChange={(e) => setUrl(e.target.value)} />
-      ) : (
+      {type === "link" && (
         <input
-          type="file"
-          accept={
-            type === "pdf"
-              ? "application/pdf"
-              : type === "mp4" || type === "video"
-              ? "video/mp4,video/*"
-              : "image/*"
-          }
-          onChange={(e) => setFile(e.target.files?.[0] || null)}
+          type="url"
+          placeholder="https://…"
+          aria-label="Link URL"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          disabled={busy}
         />
       )}
       {type !== "link" && (
@@ -369,6 +554,7 @@ function NewItemForm({ subsectionId, onAdded }) {
           aria-label="Initial file visibility"
           value={publishChoice}
           onChange={(e) => setPublishChoice(e.target.value)}
+          disabled={busy}
         >
           <option value="public">Public now</option>
           <option value="private">Keep private</option>
@@ -380,16 +566,100 @@ function NewItemForm({ subsectionId, onAdded }) {
           ))}
         </select>
       )}
+      {type !== "link" && !uploading && (
+        <div
+          className={`dropzone ${dragActive ? "is-dragging" : ""} ${file ? "has-file" : ""}`}
+          onDragEnter={onDragEnter}
+          onDragOver={(e) => e.preventDefault()}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+        >
+          <input
+            ref={fileInputRef}
+            id={fileInputId}
+            className="dropzone-input"
+            type="file"
+            accept={ACCEPT_BY_TYPE[type]}
+            onChange={(e) => chooseFile(e.target.files?.[0] || null)}
+            disabled={busy}
+          />
+          <label className="dropzone-label" htmlFor={fileInputId}>
+            <span className="dropzone-icon">
+              <Icon name={file ? type : "upload"} size={22} />
+            </span>
+            {file ? (
+              <span className="dropzone-text">
+                <strong className="dropzone-filename">{file.name}</strong>
+                <span>{formatBytes(file.size)} · badalne ke liye click karo ya doosri file drop karo</span>
+              </span>
+            ) : (
+              <span className="dropzone-text">
+                <strong>
+                  {dragActive ? "Yahan chhod do" : `${FILE_KIND_LABEL[type]} file yahan drag & drop karo`}
+                </strong>
+                <span>ya click karke chuno · maximum 5 GB</span>
+              </span>
+            )}
+          </label>
+          {file && (
+            <button
+              type="button"
+              className="dropzone-clear"
+              onClick={() => {
+                setFile(null);
+                if (fileInputRef.current) fileInputRef.current.value = "";
+              }}
+              aria-label={`Remove ${file.name}`}
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      )}
+
+      {uploading && (
+        <div className="upload-progress">
+          <div className="upload-progress-head">
+            <span className="upload-progress-name" title={file?.name}>{file?.name}</span>
+            <span className="upload-progress-numbers">
+              {progress.saving
+                ? "Upload poora — item save ho raha hai…"
+                : `${progress.percent}% · ${formatBytes(progress.loaded) || "0 MB"} / ${formatBytes(progress.total)}`}
+            </span>
+          </div>
+          <div
+            className="upload-progress-track"
+            role="progressbar"
+            aria-label={`${file?.name || "File"} upload progress`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress.percent}
+            aria-valuetext={`${progress.percent}% — ${formatBytes(progress.loaded) || "0 MB"} of ${formatBytes(progress.total)}`}
+          >
+            <div className="upload-progress-bar" style={{ width: `${progress.percent}%` }} />
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost upload-cancel"
+            onClick={cancelUpload}
+            disabled={progress.saving}
+          >
+            Cancel upload
+          </button>
+        </div>
+      )}
+
       <button className="btn btn-primary" type="submit" disabled={busy}>
-        {busy ? (uploadProgress !== null ? `Uploading ${uploadProgress}%…` : "Adding…") : "Add item"}
+        {busy ? (uploading ? (progress.saving ? "Saving…" : `Uploading ${progress.percent}%…`) : "Adding…") : "Add item"}
       </button>
-      {error && <span className="slip-error">{error}</span>}
+      {error && <span className="slip-error" role="alert">{error}</span>}
       {notice && <span className="item-notice" role="status">{notice}</span>}
     </form>
   );
 }
 
 function ItemRow({ item, onChanged }) {
+  const showToast = useContext(ToastContext);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const isFile = ["pdf", "img", "mp4", "video"].includes(item.type);
@@ -400,8 +670,13 @@ function ItemRow({ item, onChanged }) {
 
   const remove = async () => {
     if (!confirm(`Delete "${item.title}"?`)) return;
-    await api.deleteItem(item.id);
-    onChanged();
+    try {
+      await api.deleteItem(item.id);
+      showToast(`"${item.title}" delete ho gaya.`);
+      onChanged();
+    } catch (error) {
+      setMessage(`Delete nahi ho paya: ${error.message}`);
+    }
   };
 
   const toggleVisibility = async () => {
@@ -471,17 +746,20 @@ function ItemRow({ item, onChanged }) {
     <div className="item-admin-card">
       <div className="tree-row item-row">
         <span className="item-type-tag">{item.type}</span>
-        {item.provider && <span className="item-type-tag">{item.provider}</span>}
+        {isFile && getStorage(item) && (
+          <span className="item-type-tag" title="Storage">{getStorage(item)}</span>
+        )}
         <span className="tree-label">{item.title}</span>
+        {isFile && item.size > 0 && <span className="item-size">{formatBytes(item.size)}</span>}
         {item.type === "link" && (
           <a className="item-meta-link" href={item.url} target="_blank" rel="noreferrer">
             {item.url}
           </a>
         )}
         <div className="tree-actions">
-          <button className="icon-btn" onClick={async () => { await api.reorderItem(item.id, "up"); onChanged(); }}>↑</button>
-          <button className="icon-btn" onClick={async () => { await api.reorderItem(item.id, "down"); onChanged(); }}>↓</button>
-          <button className="icon-btn danger" onClick={remove}>✕</button>
+          <button className="icon-btn" title="Move up" aria-label={`Move ${item.title} up`} onClick={async () => { await api.reorderItem(item.id, "up"); onChanged(); }}>↑</button>
+          <button className="icon-btn" title="Move down" aria-label={`Move ${item.title} down`} onClick={async () => { await api.reorderItem(item.id, "down"); onChanged(); }}>↓</button>
+          <button className="icon-btn danger" title="Delete" aria-label={`Delete ${item.title}`} onClick={remove}>✕</button>
         </div>
       </div>
       {isFile && (

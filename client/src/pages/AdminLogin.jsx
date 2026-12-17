@@ -29,11 +29,13 @@ export default function AdminLogin() {
         <input
           type="password"
           placeholder="Password"
+          aria-label="Admin password"
+          autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           autoFocus
         />
-        {error && <p className="slip-error">{error}</p>}
+        {error && <p className="slip-error" role="alert">{error}</p>}
         <button className="btn btn-primary" type="submit" disabled={busy}>
           {busy ? "Checking…" : "Login"}
         </button>

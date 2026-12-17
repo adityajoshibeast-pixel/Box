@@ -1,4 +1,4 @@
-const { S3Client, DeleteObjectCommand, PutObjectCommand, GetObjectCommand } = require("@aws-sdk/client-s3");
+const { S3Client, DeleteObjectCommand, PutObjectCommand, GetObjectCommand, HeadObjectCommand } = require("@aws-sdk/client-s3");
 const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 
 const BUCKET = process.env.B2_BUCKET_NAME;
@@ -55,6 +55,18 @@ async function deleteB2File(key) {
   }
 }
 
+// Size lookup for files that were uploaded before sizes were saved on the
+// item. Returns null when the file (or B2 itself) is not reachable.
+async function headB2File(key) {
+  if (!key || !BUCKET) return null;
+  try {
+    const out = await client.send(new HeadObjectCommand({ Bucket: BUCKET, Key: key }));
+    return { size: Number(out.ContentLength) || 0 };
+  } catch (err) {
+    return null;
+  }
+}
+
 async function uploadB2Buffer(key, buffer, contentType) {
   if (!process.env.B2_ENDPOINT || !BUCKET) {
     throw new Error("Backblaze B2 is not configured (missing B2_* env vars)");
@@ -73,5 +85,6 @@ module.exports = {
   getPresignedUploadUrl,
   getPresignedDownloadUrl,
   deleteB2File,
+  headB2File,
   uploadB2Buffer,
 };

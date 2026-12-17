@@ -122,9 +122,12 @@ module.exports = {
     const subsections = await col("subsections");
     const items = await col("items");
     const childSubs = (await subsections.find({ section_id: id }).toArray()).map((s) => s._id);
+    // Returned so the caller can remove the items' files from storage.
+    const removedItems = await items.find({ subsection_id: { $in: childSubs } }).toArray();
     await items.deleteMany({ subsection_id: { $in: childSubs } });
     await subsections.deleteMany({ section_id: id });
     await sections.deleteOne({ _id: id });
+    return removedItems.map(toPublic);
   },
   async reorderSection(id, direction) {
     const c = await col("sections");
@@ -160,8 +163,10 @@ module.exports = {
   async deleteSubsection(id) {
     const subsections = await col("subsections");
     const items = await col("items");
+    const removedItems = await items.find({ subsection_id: id }).toArray();
     await items.deleteMany({ subsection_id: id });
     await subsections.deleteOne({ _id: id });
+    return removedItems.map(toPublic);
   },
   async reorderSubsection(id, direction) {
     const c = await col("subsections");

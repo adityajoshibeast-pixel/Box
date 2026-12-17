@@ -1,7 +1,6 @@
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
-const { handleUpload } = require("@vercel/blob/client");
 
 const db = require("./db");
 const {
@@ -14,7 +13,19 @@ const {
 const { deleteFile } = require("./blob");
 const { deleteCloudinaryFile } = require("./cloudinary");
 const { nanoid } = require("nanoid");
-const { getPresignedUploadUrl, getPresignedDownloadUrl, deleteB2File } = require("./b2");
+// Backblaze B2 is legacy: kept only so files uploaded before the move to
+// Cloudflare R2 can still be opened and deleted. Nothing new is uploaded there.
+const {
+  getPresignedDownloadUrl: getB2DownloadUrl,
+  deleteB2File,
+  headB2File,
+} = require("./b2");
+const {
+  getPresignedUploadUrl: getR2UploadUrl,
+  getPresignedDownloadUrl: getR2DownloadUrl,
+  headR2File,
+  deleteR2File,
+} = require("./r2");
 const {
   sendNewItemNotification,
   sendDownloadNotification,
@@ -122,50 +133,117 @@ app.get("/api/admin/check", (req, res) => {
 });
 
 // --------------------------------------------------
-// VERCEL BLOB UPLOAD
+// STORAGE HELPERS
 // --------------------------------------------------
 
-app.post("/api/admin/blob/token", requireAdmin, async (req, res) => {
-  try {
-    const jsonResponse = await handleUpload({
-      body: req.body,
-      request: req,
+const FILE_TYPES = ["pdf", "img", "mp4", "video"];
 
-      onBeforeGenerateToken: async () => ({
-        allowedContentTypes: [
-          "application/pdf",
-          "image/*",
-        ],
-        addRandomSuffix: true,
-      }),
+// New items carry `storage`; items created before the R2 move only have
+// `provider` (b2 / cloudinary / blob), and the very oldest have neither and
+// live on Vercel Blob.
+function getStorage(item) {
+  if (!item) return null;
+  return item.storage || item.provider || (item.file_url ? "blob" : null);
+}
 
-      onUploadCompleted: async () => {
-        // Client saves item metadata after upload.
-      },
-    });
+function isB2Configured() {
+  return Boolean(
+    process.env.B2_ENDPOINT &&
+      process.env.B2_BUCKET_NAME &&
+      process.env.B2_KEY_ID &&
+      process.env.B2_APPLICATION_KEY
+  );
+}
 
-    res.json(jsonResponse);
-  } catch (err) {
-    console.error("Blob upload error:", err);
-
-    res.status(400).json({
-      error: err.message || "Upload failed",
-    });
+// Removes an item's file from wherever it actually lives. Each helper logs
+// and swallows its own errors so a storage hiccup never blocks a DB delete.
+async function deleteStoredFile(item) {
+  if (!item) return;
+  const storage = getStorage(item);
+  if (storage === "r2") return deleteR2File(item.key);
+  if (storage === "b2") {
+    if (isB2Configured()) await deleteB2File(item.key);
+    return;
   }
-});
+  if (storage === "cloudinary") {
+    return deleteCloudinaryFile(item.public_id, item.resource_type);
+  }
+  if (storage === "blob") return deleteFile(item.file_url);
+}
+
+async function deleteStoredFiles(items) {
+  await Promise.allSettled((items || []).map((item) => deleteStoredFile(item)));
+}
+
+// Items saved before file sizes were recorded get theirs looked up once, on
+// first view, and stored on the item. Best-effort and time-boxed: if the
+// lookup fails the page simply shows no size.
+async function lookUpItemSize(item) {
+  const storage = getStorage(item);
+  if (storage === "r2" && item.key) return (await headR2File(item.key))?.size || 0;
+  if (storage === "b2" && item.key) {
+    return isB2Configured() ? (await headB2File(item.key))?.size || 0 : 0;
+  }
+  if (item.file_url && /^https?:\/\//i.test(item.file_url)) {
+    const response = await fetch(item.file_url, {
+      method: "HEAD",
+      signal: AbortSignal.timeout(2500),
+    });
+    return response.ok ? Number(response.headers.get("content-length")) || 0 : 0;
+  }
+  return 0;
+}
+
+async function withItemSize(item) {
+  if (!item || !FILE_TYPES.includes(item.type) || item.size > 0) return item;
+  try {
+    const size = await Promise.race([
+      lookUpItemSize(item),
+      new Promise((resolve) => setTimeout(() => resolve(0), 3000)),
+    ]);
+    if (size > 0) {
+      await db.updateItem(item.id, { size });
+      return { ...item, size };
+    }
+  } catch (err) {
+    console.warn("File size lookup failed:", err.message);
+  }
+  return item;
+}
+
+function safeFilename(filename) {
+  const cleaned = String(filename || "")
+    .normalize("NFKD")
+    .replace(/[^A-Za-z0-9._-]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[._]+/, "")
+    .slice(-120);
+  return cleaned || "file";
+}
+
+const R2_KEY_PATTERN = /^[A-Za-z0-9._-]{1,200}$/;
 
 /* =======================================================================
-   B2 PRESIGNED UPLOAD (browser uploads straight to Backblaze B2 using this)
+   R2 PRESIGNED UPLOAD — the browser PUTs the file straight to Cloudflare R2
+   with this URL. Every new upload, of any size, goes through here; the old
+   Vercel Blob, Cloudinary and Backblaze B2 upload routes were removed.
    ======================================================================= */
-app.post("/api/admin/b2/presign", requireAdmin, async (req, res) => {
+app.post("/api/admin/r2/presign", requireAdmin, async (req, res) => {
   try {
-    const { filename, contentType } = req.body;
-    if (!filename) return res.status(400).json({ error: "filename is required" });
-    const key = `${nanoid()}-${filename}`.replace(/\s+/g, "_");
-    const { uploadUrl } = await getPresignedUploadUrl(key, contentType);
+    const { filename, contentType } = req.body || {};
+    if (!filename || typeof filename !== "string") {
+      return res.status(400).json({ error: "filename is required" });
+    }
+    const key = `${Date.now()}-${nanoid(8)}-${safeFilename(filename)}`;
+    const { uploadUrl } = await getR2UploadUrl(
+      key,
+      typeof contentType === "string" && contentType ? contentType : undefined
+    );
+    res.set("Cache-Control", "no-store");
     res.json({ uploadUrl, key });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    console.error("R2 presign error:", err);
+    res.status(500).json({ error: err.message || "Could not prepare the upload" });
   }
 });
 
@@ -245,7 +323,7 @@ app.get("/api/items/:id", async (req, res, next) => {
       });
     }
 
-    res.json(item);
+    res.json(await withItemSize(item));
   } catch (err) {
     next(err);
   }
@@ -254,7 +332,13 @@ app.get("/api/items/:id", async (req, res, next) => {
 function getItemContentType(item) {
   if (!item) return undefined;
   if (item.type === "pdf") return "application/pdf";
-  if (item.type === "mp4" || item.type === "video") return "video/mp4";
+  if (item.type === "mp4" || item.type === "video") {
+    const name = String(item.original_name || item.key || "").toLowerCase();
+    if (name.endsWith(".webm")) return "video/webm";
+    if (name.endsWith(".mov")) return "video/quicktime";
+    if (name.endsWith(".mkv")) return "video/x-matroska";
+    return "video/mp4";
+  }
   if (item.type === "img") {
     const name = String(item.original_name || item.key || "").toLowerCase();
     if (name.endsWith(".png")) return "image/png";
@@ -267,51 +351,74 @@ function getItemContentType(item) {
   return undefined;
 }
 
-// B2's bucket stays private, so every view/download needs a freshly-signed
-// URL — this route generates one and redirects to it. Public, no auth
-// needed (same as viewing the item itself).
-app.get("/api/items/:id/open", async (req, res, next) => {
-  try {
-    const item = await db.getItem(req.params.id);
-    if (!item || item.provider !== "b2") return res.status(404).json({ error: "Not found" });
-    const url = await getPresignedDownloadUrl(item.key, {
-      download: req.query.download === "1",
+// Works out where an item's file can be fetched from right now, based on
+// where it is stored. R2 and B2 buckets are private, so those get a freshly
+// signed URL (valid one hour); Cloudinary / Vercel Blob items use the public
+// URL saved on the item.
+async function resolveFileUrl(item, { download = false } = {}) {
+  const storage = getStorage(item);
+
+  if (storage === "r2") {
+    if (!item.key) throw new Error("R2 item has no key");
+    return getR2DownloadUrl(item.key, {
+      filename: item.original_name,
+      inline: !download,
+      contentType: getItemContentType(item),
+    });
+  }
+
+  if (storage === "b2") {
+    if (!item.key || !isB2Configured()) {
+      throw new Error("Backblaze B2 is not configured, so this older file cannot be opened");
+    }
+    return getB2DownloadUrl(item.key, {
+      download,
       filename: item.original_name,
       contentType: getItemContentType(item),
     });
-    // The redirect itself is safe to reuse briefly in this browser: the
-    // target remains signed for one hour and the item is already public.
-    if (req.query.download !== "1") {
-      res.set("Cache-Control", "private, max-age=300");
+  }
+
+  const target = download ? item.download_url || item.file_url : item.file_url;
+  const url = new URL(target);
+  if (!["http:", "https:"].includes(url.protocol)) {
+    throw new Error("Unsupported file URL");
+  }
+  return url.toString();
+}
+
+// View (inline) or, with ?download=1, download (attachment) an item's file.
+// Public, no auth needed (same as viewing the item itself). Never cached:
+// the signed target expires, and visibility can change at any time.
+app.get("/api/items/:id/open", async (req, res, next) => {
+  try {
+    const item = await db.getItem(req.params.id);
+    res.set("Cache-Control", "no-store");
+    if (!item || !FILE_TYPES.includes(item.type)) {
+      return res.status(404).json({ error: "Not found" });
     }
-    res.redirect(url);
+
+    let url;
+    try {
+      url = await resolveFileUrl(item, { download: req.query.download === "1" });
+    } catch (resolveErr) {
+      console.error("Open file error:", resolveErr.message);
+      return res.status(404).json({ error: "File is unavailable" });
+    }
+    res.redirect(302, url);
   } catch (err) {
     next(err);
   }
 });
 
 async function resolveDownloadUrl(item) {
-  if (item.provider === "b2") {
-    const presigned = await getPresignedDownloadUrl(item.key, {
-      download: true,
-      filename: item.original_name,
-      contentType: getItemContentType(item),
-    });
-    return new URL(presigned);
-  }
-  const target = item.download_url || item.file_url;
-  const downloadUrl = new URL(target);
-  if (!["http:", "https:"].includes(downloadUrl.protocol)) {
-    throw new Error("Unsupported download URL");
-  }
-  return downloadUrl;
+  return new URL(await resolveFileUrl(item, { download: true }));
 }
 
 app.post("/api/items/:id/download", async (req, res, next) => {
   try {
     const item = await db.getItem(req.params.id);
 
-    if (!item || !["pdf", "img", "mp4", "video"].includes(item.type)) {
+    if (!item || !FILE_TYPES.includes(item.type)) {
       return res.status(404).json({ error: "File not found" });
     }
 
@@ -339,7 +446,7 @@ app.get("/api/items/:id/download", async (req, res, next) => {
   try {
     const item = await db.getItem(req.params.id);
 
-    if (!item || !["pdf", "img", "mp4", "video"].includes(item.type)) {
+    if (!item || !FILE_TYPES.includes(item.type)) {
       return res.status(404).json({ error: "File not found" });
     }
 
@@ -539,7 +646,8 @@ admin.put("/sections/:id", async (req, res, next) => {
 
 admin.delete("/sections/:id", async (req, res, next) => {
   try {
-    await db.deleteSection(req.params.id);
+    const removedItems = await db.deleteSection(req.params.id);
+    await deleteStoredFiles(removedItems);
 
     res.status(204).end();
   } catch (err) {
@@ -618,7 +726,8 @@ admin.put("/subsections/:id", async (req, res, next) => {
 
 admin.delete("/subsections/:id", async (req, res, next) => {
   try {
-    await db.deleteSubsection(req.params.id);
+    const removedItems = await db.deleteSubsection(req.params.id);
+    await deleteStoredFiles(removedItems);
 
     res.status(204).end();
   } catch (err) {
@@ -668,8 +777,7 @@ admin.get("/subsections/:id/items", async (req, res, next) => {
 
 admin.post("/subsections/:id/items", async (req, res, next) => {
   try {
-    const { title, type, url, file_url, download_url, original_name, provider, public_id, resource_type, key } =
-      req.body;
+    const { title, type, url, original_name, key } = req.body;
     if (!title || !type) return res.status(400).json({ error: "Title and type are required" });
     if (!["link", "pdf", "img", "mp4", "video"].includes(type)) return res.status(400).json({ error: "Invalid type" });
 
@@ -700,19 +808,27 @@ admin.post("/subsections/:id/items", async (req, res, next) => {
       }
       fields.url = url.trim();
     } else {
-      if (!file_url && !(provider === "b2" && key)) {
-        return res.status(400).json({ error: `A ${type} file is required` });
+      // Every new file lives on Cloudflare R2. The browser has already
+      // uploaded it with a presigned URL; confirm it really arrived before
+      // saving an item that would otherwise point at nothing.
+      const storage = req.body.storage || req.body.provider;
+      if (storage !== "r2" || typeof key !== "string" || !R2_KEY_PATTERN.test(key)) {
+        return res.status(400).json({
+          error: `A ${type} file uploaded to Cloudflare R2 is required`,
+        });
       }
-      if (file_url) {
-        fields.file_url = file_url;
-        fields.download_url = download_url || file_url;
+      const uploaded = await headR2File(key);
+      if (!uploaded) {
+        return res.status(400).json({
+          error: "The uploaded file was not found in Cloudflare R2. Please upload it again.",
+        });
       }
 
+      fields.storage = "r2";
+      fields.provider = "r2"; // mirror of `storage` for older code paths
+      fields.key = key;
+      fields.size = uploaded.size;
       fields.original_name = original_name || title;
-      fields.provider = provider || "blob"; // "blob" or "cloudinary"
-      if (public_id) fields.public_id = public_id;
-      if (resource_type) fields.resource_type = resource_type;
-      if (key) fields.key = key;
     }
     const item = await db.createItem(req.params.id, fields);
     let notification = { sent: 0, withheld: fields.visibility !== "public" };
@@ -737,7 +853,7 @@ admin.post("/subsections/:id/items", async (req, res, next) => {
 admin.put("/items/:id/visibility", async (req, res, next) => {
   try {
     const existing = await db.getItem(req.params.id, { includePrivate: true });
-    if (!existing || !["pdf", "img", "mp4", "video"].includes(existing.type)) {
+    if (!existing || !FILE_TYPES.includes(existing.type)) {
       return res.status(404).json({ error: "File not found" });
     }
 
@@ -764,7 +880,7 @@ admin.put("/items/:id/visibility", async (req, res, next) => {
 admin.put("/items/:id/schedule", async (req, res, next) => {
   try {
     const existing = await db.getItem(req.params.id, { includePrivate: true });
-    if (!existing || !["pdf", "img", "mp4", "video"].includes(existing.type)) {
+    if (!existing || !FILE_TYPES.includes(existing.type)) {
       return res.status(404).json({ error: "File not found" });
     }
 
@@ -824,28 +940,41 @@ admin.put("/items/:id", async (req, res, next) => {
         req.body.url.trim();
     }
 
-    if (req.body.file_url || (req.body.provider === "b2" && req.body.key)) {
-      // delete the old file from wherever it actually lives
-      if (existing.provider === "cloudinary") {
-        await deleteCloudinaryFile(existing.public_id, existing.resource_type);
-      } else if (existing.provider === "b2") {
-        await deleteB2File(existing.key);
-      } else {
-        await deleteFile(existing.file_url);
+    // Replacing the file: the new one must already be on Cloudflare R2.
+    const newStorage = req.body.storage || req.body.provider;
+    const replacingFile =
+      existing.type !== "link" && req.body.key && req.body.key !== existing.key;
+    if (replacingFile) {
+      if (newStorage !== "r2" || !R2_KEY_PATTERN.test(String(req.body.key))) {
+        return res.status(400).json({
+          error: "A replacement file uploaded to Cloudflare R2 is required",
+        });
       }
-      fields.file_url = req.body.file_url;
-      fields.download_url = req.body.download_url || req.body.file_url;
+      const uploaded = await headR2File(req.body.key);
+      if (!uploaded) {
+        return res.status(400).json({
+          error: "The uploaded file was not found in Cloudflare R2. Please upload it again.",
+        });
+      }
+      fields.storage = "r2";
+      fields.provider = "r2";
+      fields.key = req.body.key;
+      fields.size = uploaded.size;
       fields.original_name = req.body.original_name || existing.original_name;
-      fields.provider = req.body.provider || "b2";
-      if (req.body.key) fields.key = req.body.key;
-      if (req.body.public_id) fields.public_id = req.body.public_id;
-      if (req.body.resource_type) fields.resource_type = req.body.resource_type;
+      // Clear pointers that belonged to the old Cloudinary / Blob file.
+      fields.file_url = null;
+      fields.download_url = null;
+      fields.public_id = null;
+      fields.resource_type = null;
     }
 
     const updated = await db.updateItem(
       req.params.id,
       fields
     );
+
+    // Only remove the old file once the item safely points at the new one.
+    if (replacingFile && updated) await deleteStoredFile(existing);
 
     res.json(updated);
   } catch (err) {
@@ -856,15 +985,7 @@ admin.put("/items/:id", async (req, res, next) => {
 admin.delete("/items/:id", async (req, res, next) => {
   try {
     const row = await db.deleteItem(req.params.id);
-    if (row && (row.file_url || row.key)) {
-      if (row.provider === "cloudinary") {
-        await deleteCloudinaryFile(row.public_id, row.resource_type);
-      } else if (row.provider === "b2") {
-        await deleteB2File(row.key);
-      } else {
-        await deleteFile(row.file_url);
-      }
-    }
+    await deleteStoredFile(row);
     res.status(204).end();
   } catch (err) {
     next(err);
