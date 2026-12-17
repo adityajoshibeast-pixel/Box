@@ -368,6 +368,10 @@ function NewItemForm({ subsectionId, onAdded }) {
   const fileInputRef = useRef(null);
   const dragDepth = useRef(0);
   const fileInputId = useId();
+  // Guards against a double submit (double-click / double-Enter before the
+  // disabled attribute re-renders) starting a second, concurrent upload that
+  // would stomp the first one's progress back down to 0%.
+  const submittingRef = useRef(false);
 
   // Leaving the form (e.g. collapsing the subsection) stops a running upload
   // instead of letting it finish with nowhere to report to.
@@ -423,6 +427,7 @@ function NewItemForm({ subsectionId, onAdded }) {
 
   const submit = async (e) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setError("");
     setNotice("");
     setProgress(null);
@@ -430,6 +435,7 @@ function NewItemForm({ subsectionId, onAdded }) {
     if (type === "link" && !url.trim()) return setError("URL chahiye.");
     if (type !== "link" && !file) return setError("File chuno.");
 
+    submittingRef.current = true;
     setBusy(true);
     try {
       let created;
@@ -505,6 +511,7 @@ function NewItemForm({ subsectionId, onAdded }) {
       }
     } finally {
       abortRef.current = null;
+      submittingRef.current = false;
       setBusy(false);
       setProgress(null);
     }
