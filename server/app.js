@@ -917,6 +917,27 @@ admin.get("/scheduled-items", async (req, res, next) => {
   }
 });
 
+admin.get("/items/:id/open", async (req, res, next) => {
+  try {
+    const item = await db.getItem(req.params.id, { includePrivate: true });
+    res.set("Cache-Control", "private, no-store");
+    if (!item || !FILE_TYPES.includes(item.type)) {
+      return res.status(404).json({ error: "Not found" });
+    }
+
+    let url;
+    try {
+      url = await resolveFileUrl(item);
+    } catch (resolveErr) {
+      console.error("Admin preview error:", resolveErr.message);
+      return res.status(404).json({ error: "File is unavailable" });
+    }
+    res.redirect(302, url);
+  } catch (err) {
+    next(err);
+  }
+});
+
 admin.put("/items/:id/schedule", async (req, res, next) => {
   try {
     const existing = await db.getItem(req.params.id, { includePrivate: true });

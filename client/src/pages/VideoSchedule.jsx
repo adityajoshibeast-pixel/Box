@@ -8,6 +8,7 @@ export default function VideoSchedule() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [previewId, setPreviewId] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -91,6 +92,36 @@ export default function VideoSchedule() {
                   <ScheduleActions item={item} onChanged={load} />
                 </div>
                 <h3 className="schedule-card-title">{item.title}</h3>
+                {(item.type === "mp4" || item.type === "video") && (
+                  <div className="schedule-preview">
+                    <button
+                      className="btn btn-ghost"
+                      type="button"
+                      onClick={() => setPreviewId((current) => current === item.id ? null : item.id)}
+                      aria-expanded={previewId === item.id}
+                      aria-controls={`scheduled-video-${item.id}`}
+                    >
+                      {previewId === item.id ? "Close preview" : "Preview video"}
+                    </button>
+                    <div
+                      id={`scheduled-video-${item.id}`}
+                      hidden={previewId !== item.id}
+                    >
+                      {previewId === item.id && (
+                        <video
+                          className="schedule-video-player"
+                          controls
+                          playsInline
+                          preload="metadata"
+                          src={api.getAdminItemPreviewUrl(item.id)}
+                          title={`Preview: ${item.title}`}
+                        >
+                          Your browser does not support HTML video.
+                        </video>
+                      )}
+                    </div>
+                  </div>
+                )}
                 <div className="schedule-card-time">
                   <span className="schedule-card-date">
                     {scheduledAt.toLocaleDateString("en-US", {

@@ -69,6 +69,7 @@ export const api = {
       body: JSON.stringify({ visibility }),
     }),
   getScheduledItems: () => request("/admin/scheduled-items", { cache: "no-store" }),
+  getAdminItemPreviewUrl: (id) => `/api/admin/items/${id}/open`,
   scheduleItem: (id, schedule) =>
     request(`/admin/items/${id}/schedule`, {
       method: "PUT",

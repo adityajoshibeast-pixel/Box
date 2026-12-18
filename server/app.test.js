@@ -248,6 +248,47 @@ test("public feed never exposes private files, including with an admin cookie", 
   ]);
 });
 
+test("scheduled files can only be opened by an authenticated admin", async (t) => {
+  const previousGetItem = db.getItem;
+  db.getItem = async (id, options = {}) =>
+    id === "scheduled-video" && options.includePrivate
+      ? {
+          id,
+          type: "mp4",
+          visibility: "private",
+          storage: "r2",
+          key: "1700000000000-abcd1234-demo.mp4",
+        }
+      : null;
+  t.after(() => {
+    db.getItem = previousGetItem;
+  });
+
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const publicPreview = await fetch(`${base}/api/items/scheduled-video/open`, {
+    redirect: "manual",
+  });
+  assert.equal(publicPreview.status, 404);
+
+  const adminPreviewWithoutAuth = await fetch(
+    `${base}/api/admin/items/scheduled-video/open`,
+    { redirect: "manual" }
+  );
+  assert.equal(adminPreviewWithoutAuth.status, 401);
+
+  const cookie = await adminCookie(base);
+  const adminPreview = await fetch(`${base}/api/admin/items/scheduled-video/open`, {
+    headers: { cookie },
+    redirect: "manual",
+  });
+  assert.equal(adminPreview.status, 302);
+  assert.equal(adminPreview.headers.get("cache-control"), "private, no-store");
+  assert.match(new URL(adminPreview.headers.get("location")).pathname, /demo\.mp4$/);
+});
+
 test("admin can schedule a file for one minute", async (t) => {
   const server = app.listen(0);
   t.after(() => server.close());
