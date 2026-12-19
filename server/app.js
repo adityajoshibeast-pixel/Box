@@ -381,6 +381,65 @@ function getItemContentType(item) {
 // where it is stored. R2 and B2 buckets are private, so those get a freshly
 // signed URL (valid one hour); Cloudinary / Vercel Blob items use the public
 // URL saved on the item.
+// Where the app itself runs, so we can tell a request that came from one of
+// our own pages (the item viewer's <iframe>/<video>/<img>, or a same-page JS
+// redirect to the download URL) apart from someone opening or sharing the raw
+// API link directly.
+function getAppOrigin(req) {
+  const configured =
+    process.env.PUBLIC_APP_URL ||
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+    process.env.VERCEL_URL;
+  if (configured) {
+    const withScheme = /^https?:\/\//i.test(configured) ? configured : `https://${configured}`;
+    try {
+      return new URL(withScheme).origin;
+    } catch {
+      // Fall through to the request-derived origin below.
+    }
+  }
+  return `${req.protocol}://${req.get("host")}`;
+}
+
+// True when this request's Referer is our own site. Browsers send Referer for
+// same-origin iframe/video/img loads and for same-page JS navigations, so a
+// normal visit using the item viewer always passes. A pasted/shared link, a
+// typed-in address bar URL, or a right-click "open frame in new tab" from
+// outside the viewer has no matching Referer. This is a best-effort deterrent,
+// not real access control — someone can still forge headers or screen-record.
+function isOwnPageRequest(req) {
+  const referer = req.get("referer") || req.get("referrer");
+  if (!referer) return false;
+  try {
+    return new URL(referer).origin === getAppOrigin(req);
+  } catch {
+    return false;
+  }
+}
+
+function sendGoBackPage(res) {
+  res.status(403).type("html").send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Keep In Box</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #141221; color: #f4f2fb; display: flex; min-height: 100vh; align-items: center; justify-content: center; margin: 0; padding: 24px; text-align: center; }
+      .card { max-width: 420px; }
+      h1 { font-size: 20px; margin: 0 0 12px; }
+      p { font-size: 15px; line-height: 1.5; color: #c9c5dc; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>This link can't be opened directly</h1>
+      <p>Please go back to the file's page and use the Download button there.</p>
+    </div>
+  </body>
+</html>`);
+}
+
 async function resolveFileUrl(item, { download = false } = {}) {
   const storage = getStorage(item);
 
@@ -421,6 +480,10 @@ app.get("/api/items/:id/open", async (req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (!item || !FILE_TYPES.includes(item.type)) {
       return res.status(404).json({ error: "Not found" });
+    }
+
+    if (!isOwnPageRequest(req)) {
+      return sendGoBackPage(res);
     }
 
     let url;

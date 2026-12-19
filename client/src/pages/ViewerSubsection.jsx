@@ -108,7 +108,7 @@ function ItemCard({ item }) {
         </span>
       </span>
       {isLink ? (
-        <Icon name="external" size={18} className="menu-card-chevron" />
+        <Icon name="external" size={16} className="menu-card-chevron" />
       ) : (
         <span className="menu-card-chevron" aria-hidden="true">›</span>
       )}

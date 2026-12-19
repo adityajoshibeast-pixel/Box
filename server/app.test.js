@@ -490,7 +490,12 @@ test("open redirects by storage and is never cached", async (t) => {
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
   const open = async (path) => {
-    const response = await fetch(`${base}/api/items/${path}`, { redirect: "manual" });
+    // The route now gates on Referer (own-page requests only); simulate a
+    // normal visit from the item viewer.
+    const response = await fetch(`${base}/api/items/${path}`, {
+      redirect: "manual",
+      headers: { referer: `${base}/item/whatever` },
+    });
     assert.equal(response.headers.get("cache-control"), "no-store");
     return response;
   };
@@ -530,6 +535,19 @@ test("open redirects by storage and is never cached", async (t) => {
 
   assert.equal((await open("link-item/open")).status, 404);
   assert.equal((await open("missing/open")).status, 404);
+
+  // A direct hit with no Referer (pasted link, typed URL, shared elsewhere)
+  // gets the "go back and use Download" page instead of the real file.
+  const direct = await fetch(`${base}/api/items/r2-item/open`, { redirect: "manual" });
+  assert.equal(direct.status, 403);
+  assert.match(direct.headers.get("content-type") || "", /text\/html/);
+  assert.match(await direct.text(), /go back/i);
+
+  const wrongOrigin = await fetch(`${base}/api/items/r2-item/open`, {
+    redirect: "manual",
+    headers: { referer: "https://evil.example.com/stolen" },
+  });
+  assert.equal(wrongOrigin.status, 403);
 
   // The download-logging endpoint hands back the same kind of URL.
   const logged = await fetch(`${base}/api/items/r2-item/download`, {

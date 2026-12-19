@@ -165,7 +165,7 @@ export default function ItemViewer() {
       <main className="viewer-main">
         <section className="file-card" aria-label="File details">
           <span className={`menu-card-icon menu-card-icon-${item.type}`}>
-            <Icon name={item.type} size={24} />
+            <Icon name={item.type} size={20} />
           </span>
           <div className="file-card-info">
             {/* The page heading already shows the title, so this card shows the file itself. */}
@@ -176,15 +176,8 @@ export default function ItemViewer() {
             </p>
           </div>
           <div className="viewer-toolbar">
-            <a
-              href={viewUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-ghost btn-with-icon"
-            >
-              <Icon name="external" size={16} />
-              Open in new tab
-            </a>
+            {/* Only one way to get the file out of the viewer: the tracked,
+               emailed Download button below. No raw-URL / new-tab shortcut. */}
             <button
               ref={downloadButtonRef}
               type="button"
@@ -193,7 +186,7 @@ export default function ItemViewer() {
               disabled={downloading}
               aria-label={`Download ${item.title}${sizeLabel ? ` (${sizeLabel})` : ""}`}
             >
-              <Icon name="download" size={16} />
+              <Icon name="download" size={14} />
               {downloading ? "Preparing…" : "Download"}
               {sizeLabel && !downloading && <span className="btn-size">{sizeLabel}</span>}
             </button>
@@ -205,28 +198,32 @@ export default function ItemViewer() {
             <div className={`viewer-stage ${mediaState === "loading" ? "is-loading" : ""}`}>
               <iframe
                 className="pdf-frame"
-                src={viewUrl}
+                // Open parameters understood by Chrome's and Firefox's built-in PDF
+                // viewer: hides its own toolbar (print/download/open icons) so the
+                // page's single Download button stays the only way out.
+                src={`${viewUrl}#toolbar=0&navpanes=0&scrollbar=0`}
                 title={item.title}
                 onLoad={() => setMediaState("ready")}
               />
             </div>
             <p className="viewer-help">
-              Can't see the PDF here? Some mobile browsers do not open PDFs within the page —{" "}
-              <a href={viewUrl} target="_blank" rel="noopener noreferrer">
-                open it in a new tab
-              </a>{" "}
-              or press Download.
+              Can't see the PDF here? Some mobile browsers do not open PDFs within the page —
+              press Download instead.
             </p>
           </>
         ) : isVideo ? (
           <div className="viewer-stage video-frame">
             <video
               controls
+              controlsList="nodownload noremoteplayback"
+              disablePictureInPicture
+              disableRemotePlayback
               playsInline
               preload="metadata"
               className="video-player"
               src={viewUrl}
               title={item.title}
+              onContextMenu={(e) => e.preventDefault()}
               onError={() => setMediaState("error")}
             >
               Your browser does not support HTML video.
@@ -241,22 +238,16 @@ export default function ItemViewer() {
           <div className={`viewer-stage img-frame ${mediaState === "loading" ? "is-loading" : ""}`}>
             {mediaState === "error" ? (
               <p className="viewer-media-error" role="alert">
-                The image could not load. Open it in a new tab or download it.
+                The image could not load. Try the Download button instead.
               </p>
             ) : (
-              <a
-                href={viewUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`${item.title} — open full size`}
-              >
-                <img
-                  src={viewUrl}
-                  alt={item.title}
-                  onLoad={() => setMediaState("ready")}
-                  onError={() => setMediaState("error")}
-                />
-              </a>
+              <img
+                src={viewUrl}
+                alt={item.title}
+                onContextMenu={(e) => e.preventDefault()}
+                onLoad={() => setMediaState("ready")}
+                onError={() => setMediaState("error")}
+              />
             )}
           </div>
         )}
