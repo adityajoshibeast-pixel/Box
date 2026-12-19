@@ -4,9 +4,13 @@ import { api } from "../api.js";
 const STORAGE_KEY = "resource-navigator-update-signup";
 
 export default function UpdateSignup() {
+  // Auto-expand only for a visitor who has never interacted with this
+  // card before. Once someone either subscribes or dismisses it (the ×),
+  // every later visit shows just the collapsed "Get update alerts" pill -
+  // it opens again only if they click it themselves.
   const [open, setOpen] = useState(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY) !== "subscribed";
+      return !localStorage.getItem(STORAGE_KEY);
     } catch {
       return true;
     }
@@ -48,6 +52,19 @@ export default function UpdateSignup() {
     }
   };
 
+  // Remember a plain dismissal (the ×) too, same as a successful signup,
+  // so the card doesn't come back open on the visitor's next visit.
+  const dismiss = () => {
+    setOpen(false);
+    try {
+      if (localStorage.getItem(STORAGE_KEY) !== "subscribed") {
+        localStorage.setItem(STORAGE_KEY, "dismissed");
+      }
+    } catch {
+      // Private browsing may block storage; it will just re-open next visit.
+    }
+  };
+
   const closeConfirmation = () => {
     setConfirmed(false);
     setOpen(false);
@@ -58,7 +75,7 @@ export default function UpdateSignup() {
       <aside className={`update-signup ${open ? "is-open" : "is-collapsed"}`} aria-label="Latest update notifications">
         {open ? (
           <>
-            <button className="update-signup-close" type="button" onClick={() => setOpen(false)} aria-label="Minimize update signup">
+            <button className="update-signup-close" type="button" onClick={dismiss} aria-label="Minimize update signup">
               ×
             </button>
             <div className="update-signup-icon" aria-hidden="true">

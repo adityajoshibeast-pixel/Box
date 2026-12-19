@@ -6,6 +6,7 @@ import Watermark from "../components/Watermark.jsx";
 import { ErrorState } from "../components/ViewerStates.jsx";
 import { formatBytes, getItemUrls, Icon, TYPE_LABEL } from "../fileMeta.jsx";
 import { useUserProfile } from "../userProfile.jsx";
+import { useViewerChrome } from "../viewerChrome.jsx";
 
 // pdf.js is a sizeable library, so it is only fetched for someone actually
 // opening a PDF — video and image views never pay for it.
@@ -17,6 +18,7 @@ const TYPE_HEADING = { pdf: "PDF document", img: "Image", mp4: "Video", video: "
 export default function ItemViewer() {
   const { itemId } = useParams();
   const { username } = useUserProfile();
+  const { setHideSignup } = useViewerChrome();
   const [item, setItem] = useState(null);
   const [backTo, setBackTo] = useState("/");
   const [error, setError] = useState("");
@@ -53,6 +55,12 @@ export default function ItemViewer() {
       active = false;
     };
   }, [itemId]);
+
+  useEffect(() => {
+    const isPdfItem = item?.type === "pdf";
+    setHideSignup(isPdfItem);
+    return () => setHideSignup(false);
+  }, [item?.type, setHideSignup]);
 
   // Close the name prompt with Escape and hand focus back to the button.
   useEffect(() => {
@@ -169,15 +177,8 @@ export default function ItemViewer() {
             </p>
           </div>
           <div className="viewer-toolbar">
-            <a
-              href={viewUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-ghost btn-with-icon"
-            >
-              <Icon name="external" size={14} />
-              Open in new tab
-            </a>
+            {/* Only one way to get the file out of the viewer: the tracked,
+               emailed Download button below. No raw-URL / new-tab shortcut. */}
             <button
               ref={downloadButtonRef}
               type="button"
@@ -245,7 +246,7 @@ export default function ItemViewer() {
           </div>
         )}
       </main>
-      <Watermark />
+      {!isPdf && <Watermark />}
 
       {showPrompt && (
         <div className="name-overlay" onClick={closePrompt}>

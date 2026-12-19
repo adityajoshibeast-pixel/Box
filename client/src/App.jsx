@@ -6,6 +6,7 @@ import {
   USERNAME_STORAGE_KEY,
   UserProfileContext,
 } from "./userProfile.jsx";
+import { ViewerChromeContext } from "./viewerChrome.jsx";
 
 // Keep the first download focused on the public entry screen. Each page is
 // fetched only when it is visited, so the admin tools and file viewer never
@@ -28,6 +29,7 @@ export default function App() {
     normalizeUsername(localStorage.getItem(USERNAME_STORAGE_KEY))
   );
   const [editingUsername, setEditingUsername] = useState(false);
+  const [hideSignup, setHideSignup] = useState(false);
 
   const saveUsername = (nextUsername) => {
     const normalized = normalizeUsername(nextUsername);
@@ -46,30 +48,32 @@ export default function App() {
     <UserProfileContext.Provider
       value={{ username, requestUsernameChange: () => setEditingUsername(true) }}
     >
-      <div className="app">
-        <Suspense fallback={<PageLoading />}>
-          <Routes>
-            <Route path="/" element={<ViewerHome />} />
-            <Route path="/s/:sectionId" element={<ViewerSection />} />
-            <Route path="/s/:sectionId/ss/:subsectionId" element={<ViewerSubsection />} />
-            <Route path="/item/:itemId" element={<ItemViewer />} />
-            <Route path="/admin/login" element={<AdminLogin />} />
-            <Route path="/admin" element={<AdminDashboard />} />
-            <Route path="/admin/schedule" element={<VideoSchedule />} />
-            <Route path="/unsubscribe" element={<Unsubscribe />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </Suspense>
-        {!isAdmin && !isUnsubscribe && <UpdateSignup />}
-        {needsUsername && editingUsername && (
-          <UsernameGate
-            initialValue={username}
-            onSave={saveUsername}
-            onCancel={() => setEditingUsername(false)}
-            modal
-          />
-        )}
-      </div>
+      <ViewerChromeContext.Provider value={{ setHideSignup }}>
+        <div className="app">
+          <Suspense fallback={<PageLoading />}>
+            <Routes>
+              <Route path="/" element={<ViewerHome />} />
+              <Route path="/s/:sectionId" element={<ViewerSection />} />
+              <Route path="/s/:sectionId/ss/:subsectionId" element={<ViewerSubsection />} />
+              <Route path="/item/:itemId" element={<ItemViewer />} />
+              <Route path="/admin/login" element={<AdminLogin />} />
+              <Route path="/admin" element={<AdminDashboard />} />
+              <Route path="/admin/schedule" element={<VideoSchedule />} />
+              <Route path="/unsubscribe" element={<Unsubscribe />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
+          {!isAdmin && !isUnsubscribe && !hideSignup && <UpdateSignup />}
+          {needsUsername && editingUsername && (
+            <UsernameGate
+              initialValue={username}
+              onSave={saveUsername}
+              onCancel={() => setEditingUsername(false)}
+              modal
+            />
+          )}
+        </div>
+      </ViewerChromeContext.Provider>
     </UserProfileContext.Provider>
   );
 }
