@@ -25,6 +25,17 @@ export function formatBytes(bytes) {
   return `${amount.toFixed(digits)} ${units[index]}`;
 }
 
+export function formatUploadDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}
+
 // Where an item's file is kept. New uploads carry `storage: "r2"` or `"b2"`; items made
 // before the move to Cloudflare R2 only have `provider`.
 export function getStorage(item) {

@@ -822,6 +822,7 @@ admin.post("/subsections/:id/items", async (req, res, next) => {
     const fields = {
       title: title.trim(),
       type,
+      created_at: new Date(),
       visibility: type === "link" ? "public" : hasSchedule ? "private" : requestedVisibility,
     };
     if (hasCustomSchedule) {

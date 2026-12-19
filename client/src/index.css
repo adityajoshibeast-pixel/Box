@@ -1730,6 +1730,30 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.75);
   border-radius: 18px;
   line-height: 1.3;
+  position: relative;
+}
+
+.viewer-shell .menu-card-has-date {
+  padding-top: 26px;
+}
+
+.menu-upload-date {
+  position: absolute;
+  top: 7px;
+  right: 10px;
+  z-index: 3;
+  max-width: calc(100% - 20px);
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--p-muted, #6b7280);
+  box-shadow: 0 2px 8px -5px rgba(44, 34, 68, 0.55);
+  font-family: var(--font-body);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .viewer-shell .menu-btn:active {

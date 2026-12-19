@@ -4,7 +4,7 @@ import { api } from "../api.js";
 import TopBar from "../components/TopBar.jsx";
 import Watermark from "../components/Watermark.jsx";
 import { EmptyState, ErrorState, SkeletonGrid } from "../components/ViewerStates.jsx";
-import { formatBytes, getLinkHost, Icon, TYPE_LABEL } from "../fileMeta.jsx";
+import { formatBytes, formatUploadDate, getLinkHost, Icon, TYPE_LABEL } from "../fileMeta.jsx";
 
 export default function ViewerSubsection() {
   const { sectionId, subsectionId } = useParams();
@@ -83,9 +83,20 @@ function ItemCard({ item }) {
   const label = TYPE_LABEL[item.type] || "File";
   const isLink = item.type === "link";
   const detail = isLink ? getLinkHost(item.url) : formatBytes(item.size);
+  const uploadDate = formatUploadDate(
+    item.created_at ||
+    item.visibility_updated_at ||
+    item.scheduled_published_at ||
+    item.scheduled_publish_at
+  );
 
   const content = (
     <>
+      {uploadDate && (
+        <span className="menu-upload-date" title={`Uploaded on ${uploadDate}`}>
+          {uploadDate}
+        </span>
+      )}
       <span className={`menu-card-icon menu-card-icon-${isLink ? "link" : item.type}`}>
         <Icon name={item.type} />
       </span>
@@ -106,7 +117,12 @@ function ItemCard({ item }) {
 
   if (isLink) {
     return (
-      <a className="menu-btn menu-card" href={item.url} target="_blank" rel="noopener noreferrer">
+      <a
+        className={`menu-btn menu-card${uploadDate ? " menu-card-has-date" : ""}`}
+        href={item.url}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
         {content}
         <span className="sr-only"> (opens in a new tab)</span>
       </a>
@@ -114,7 +130,7 @@ function ItemCard({ item }) {
   }
 
   return (
-    <Link className="menu-btn menu-card" to={`/item/${item.id}`}>
+    <Link className={`menu-btn menu-card${uploadDate ? " menu-card-has-date" : ""}`} to={`/item/${item.id}`}>
       {content}
     </Link>
   );

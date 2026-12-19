@@ -196,6 +196,7 @@ module.exports = {
       _id: nanoid(),
       subsection_id: subsectionId,
       order: last ? last.order + 1 : 0,
+      created_at: fields.created_at || new Date(),
       ...fields,
     };
     await c.insertOne(row);
