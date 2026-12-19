@@ -879,6 +879,7 @@ body {
 }
 
 .viewer-shell .pdf-frame,
+.viewer-shell .pdf-stage,
 .viewer-shell .img-frame,
 .viewer-shell .video-frame {
   border: none;
@@ -2054,6 +2055,65 @@ body {
   }
 }
 
+/* Our own PDF viewer: pdf.js paints pages onto a <canvas>, so there is no
+   native browser toolbar (and so no built-in download/print icon) at all. */
+.viewer-shell .pdf-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: clamp(460px, calc(100vh - 300px), 1600px);
+  padding: 16px 12px 20px;
+  background: #e9e6f2;
+}
+
+@supports (height: 100dvh) {
+  .viewer-shell .pdf-stage {
+    min-height: clamp(460px, calc(100dvh - 300px), 1600px);
+  }
+}
+
+.pdf-canvas-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 820px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.pdf-canvas {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 8px 24px -14px rgba(31, 22, 56, 0.45);
+  user-select: none;
+}
+
+.pdf-canvas-loading {
+  width: 100%;
+  aspect-ratio: 1 / 1.4142;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #ece6f8 25%, #f8f5fd 45%, #ece6f8 65%);
+  background-size: 300% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+.pdf-pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.pdf-pager-count {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--p-muted, #6a6385);
+  min-width: 90px;
+  text-align: center;
+}
+
 .viewer-shell .video-frame {
   display: block;
   padding: 0;
@@ -2192,6 +2252,11 @@ body {
   .viewer-shell .pdf-frame {
     height: 72vh;
     min-height: 380px;
+  }
+
+  .viewer-shell .pdf-stage {
+    min-height: 380px;
+    padding: 12px 8px 16px;
   }
 
   .state-card {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, useEffect, lazy, Suspense } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import TopBar from "../components/TopBar.jsx";
@@ -6,6 +6,10 @@ import Watermark from "../components/Watermark.jsx";
 import { ErrorState } from "../components/ViewerStates.jsx";
 import { formatBytes, getItemUrls, Icon, TYPE_LABEL } from "../fileMeta.jsx";
 import { useUserProfile } from "../userProfile.jsx";
+
+// pdf.js is a sizeable library, so it is only fetched for someone actually
+// opening a PDF — video and image views never pay for it.
+const PdfViewer = lazy(() => import("../components/PdfViewer.jsx"));
 
 const NAME_KEY = "viewer_name";
 const TYPE_HEADING = { pdf: "PDF document", img: "Image", mp4: "Video", video: "Video" };
@@ -49,17 +53,6 @@ export default function ItemViewer() {
       active = false;
     };
   }, [itemId]);
-
-  // The loading shimmer behind a PDF normally ends when the frame loads. Some
-  // mobile browsers never report that, so stop it after a few seconds anyway.
-  useEffect(() => {
-    if (item?.type !== "pdf") return undefined;
-    const timer = window.setTimeout(
-      () => setMediaState((state) => (state === "loading" ? "ready" : state)),
-      8000
-    );
-    return () => window.clearTimeout(timer);
-  }, [item]);
 
   // Close the name prompt with Escape and hand focus back to the button.
   useEffect(() => {
@@ -176,8 +169,15 @@ export default function ItemViewer() {
             </p>
           </div>
           <div className="viewer-toolbar">
-            {/* Only one way to get the file out of the viewer: the tracked,
-               emailed Download button below. No raw-URL / new-tab shortcut. */}
+            <a
+              href={viewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-ghost btn-with-icon"
+            >
+              <Icon name="external" size={14} />
+              Open in new tab
+            </a>
             <button
               ref={downloadButtonRef}
               type="button"
@@ -194,23 +194,16 @@ export default function ItemViewer() {
         </section>
 
         {isPdf ? (
-          <>
-            <div className={`viewer-stage ${mediaState === "loading" ? "is-loading" : ""}`}>
-              <iframe
-                className="pdf-frame"
-                // Open parameters understood by Chrome's and Firefox's built-in PDF
-                // viewer: hides its own toolbar (print/download/open icons) so the
-                // page's single Download button stays the only way out.
-                src={`${viewUrl}#toolbar=0&navpanes=0&scrollbar=0`}
+          <div className="viewer-stage pdf-stage">
+            <Suspense fallback={<div className="pdf-canvas-loading" aria-hidden="true" />}>
+              <PdfViewer
+                src={viewUrl}
                 title={item.title}
-                onLoad={() => setMediaState("ready")}
+                onReady={() => setMediaState("ready")}
+                onError={() => setMediaState("error")}
               />
-            </div>
-            <p className="viewer-help">
-              Can't see the PDF here? Some mobile browsers do not open PDFs within the page —
-              press Download instead.
-            </p>
-          </>
+            </Suspense>
+          </div>
         ) : isVideo ? (
           <div className="viewer-stage video-frame">
             <video
