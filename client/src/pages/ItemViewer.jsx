@@ -196,7 +196,14 @@ export default function ItemViewer() {
 
         {isPdf ? (
           <div className="viewer-stage pdf-stage">
-            <Suspense fallback={<div className="pdf-canvas-loading" aria-hidden="true" />}>
+            <Suspense
+              fallback={
+                <div className="pdf-loading-card" role="status">
+                  <span className="pdf-loading-spinner" aria-hidden="true" />
+                  PDF is loading…
+                </div>
+              }
+            >
               <PdfViewer
                 src={viewUrl}
                 title={item.title}

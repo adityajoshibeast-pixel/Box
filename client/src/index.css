@@ -2090,13 +2090,35 @@ body {
   user-select: none;
 }
 
-.pdf-canvas-loading {
-  width: 100%;
-  aspect-ratio: 1 / 1.4142;
-  border-radius: 6px;
-  background: linear-gradient(90deg, #ece6f8 25%, #f8f5fd 45%, #ece6f8 65%);
-  background-size: 300% 100%;
-  animation: shimmer 1.4s ease-in-out infinite;
+.pdf-loading-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: min(300px, 90%);
+  margin: 15vh auto;
+  padding: 26px 20px;
+  border-radius: 14px;
+  background: #fff;
+  color: #4a4461;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 10px 30px -18px rgba(93, 63, 173, 0.35);
+}
+
+.pdf-loading-spinner {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 2px solid #ddd6f0;
+  border-top-color: #5d3fad;
+  animation: pdf-spin 0.8s linear infinite;
+}
+
+@keyframes pdf-spin {
+  to { transform: rotate(360deg); }
 }
 
 .pdf-pager {

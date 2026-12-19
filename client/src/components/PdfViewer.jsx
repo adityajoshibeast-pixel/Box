@@ -135,7 +135,12 @@ export default function PdfViewer({ src, title, onReady, onError }) {
         onContextMenu={(e) => e.preventDefault()}
         aria-label={title}
       />
-      {status === "loading" && <div className="pdf-canvas-loading" aria-hidden="true" />}
+      {status === "loading" && (
+        <div className="pdf-loading-card" role="status">
+          <span className="pdf-loading-spinner" aria-hidden="true" />
+          PDF is loading…
+        </div>
+      )}
       {status === "ready" && numPages > 1 && (
         <div className="pdf-pager">
           <button
