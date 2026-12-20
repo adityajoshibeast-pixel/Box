@@ -80,7 +80,16 @@ async function openDocument(itemId, { onRangeFail, isCancelled, track }) {
 
   const { url } = await getViewUrl(itemId);
   if (isCancelled()) return null;
-  const task = pdfjsLib.getDocument({ url, worker: getWorker() });
+  // Our own range reads need the storage bucket's CORS policy to allow the
+  // `Range` request header; when it doesn't (or any other range probe
+  // fails), fall all the way back to one plain whole-file GET instead of
+  // letting pdf.js try its own range probing, which hits the same wall.
+  const task = pdfjsLib.getDocument({
+    url,
+    worker: getWorker(),
+    disableRange: true,
+    disableStream: true,
+  });
   track(task);
   return task.promise;
 }
