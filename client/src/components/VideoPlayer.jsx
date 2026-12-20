@@ -20,11 +20,16 @@ function formatTime(seconds) {
 export default function VideoPlayer({ src, title, onReady, onError }) {
   const videoRef = useRef(null);
   const wrapRef = useRef(null);
+  const retriesRef = useRef(0);
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [muted, setMuted] = useState(false);
   const [status, setStatus] = useState("loading"); // loading | ready | error
+  // A mobile connection can drop a single segment fetch without the file
+  // itself being broken, so the first failure gets one silent retry (a fresh
+  // `load()`) before we tell the person it could not play at all.
+  const MAX_RETRIES = 2;
 
   const togglePlay = () => {
     const video = videoRef.current;
@@ -63,9 +68,22 @@ export default function VideoPlayer({ src, title, onReady, onError }) {
 
   if (status === "error") {
     return (
-      <p className="viewer-media-error" role="alert">
-        The video could not play here. Try downloading it.
-      </p>
+      <div className="viewer-media-error-wrap">
+        <p className="viewer-media-error" role="alert">
+          The video could not play here. Try downloading it, or retry if your connection is weak.
+        </p>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => {
+            retriesRef.current = 0;
+            setStatus("loading");
+            videoRef.current?.load();
+          }}
+        >
+          Retry
+        </button>
+      </div>
     );
   }
 
@@ -90,7 +108,18 @@ export default function VideoPlayer({ src, title, onReady, onError }) {
             setStatus("ready");
             onReady?.();
           }}
-          onError={() => {
+          onError={(event) => {
+            const mediaError = event.currentTarget.error;
+            console.warn(
+              "Video failed to load",
+              mediaError ? { code: mediaError.code, message: mediaError.message } : "unknown error"
+            );
+            if (retriesRef.current < MAX_RETRIES) {
+              retriesRef.current += 1;
+              const video = event.currentTarget;
+              window.setTimeout(() => video.load(), 600);
+              return;
+            }
             setStatus("error");
             onError?.();
           }}
