@@ -496,6 +496,126 @@ async function sendDownloadNotification({ db, req, item }) {
   return sendWithZoho([message]);
 }
 
+function buildScheduledPublishEmail({ item, section, subsection, baseUrl, from, to }) {
+  const now = new Date();
+  const formatIndia = (date) =>
+    new Intl.DateTimeFormat("en-IN", {
+      dateStyle: "full",
+      timeStyle: "long",
+      timeZone: "Asia/Kolkata",
+    }).format(date);
+  const typeLabel = TYPE_LABELS[item.type] || item.type || "Resource";
+  const itemUrl = getItemUrl(item, baseUrl);
+  const details = [
+    ["Title", item.title || "Untitled resource"],
+    ["Type", typeLabel],
+    ["Section", section?.title || "Unavailable"],
+    ["Category", subsection?.title || "Unavailable"],
+    ["Went public at (India)", formatIndia(item.scheduled_published_at || now)],
+  ];
+  const rows = details
+    .map(
+      ([label, value]) =>
+        `<tr><td style="width:170px;padding:11px 14px 11px 0;border-bottom:1px solid #eeeaf2;color:#716a7d;vertical-align:top">${escapeHtml(
+          label
+        )}</td><td style="padding:11px 0;border-bottom:1px solid #eeeaf2;color:#302838;font-weight:600;word-break:break-word">${escapeHtml(
+          value
+        )}</td></tr>`
+    )
+    .join("");
+
+  return {
+    from,
+    to,
+    subject: `Now public: ${item.title || typeLabel} | ${BRAND_NAME}`,
+    text: [
+      `${BRAND_NAME.toUpperCase()} — SCHEDULED ${typeLabel.toUpperCase()} IS NOW PUBLIC`,
+      "",
+      ...details.map(([label, value]) => `${label}: ${value}`),
+      "",
+      `View: ${itemUrl}`,
+    ].join("\n"),
+    html: `<!doctype html>
+      <html lang="en">
+        <head>
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <meta name="color-scheme" content="light only">
+        </head>
+        <body style="margin:0;padding:0;background:#f3f0f7;font-family:Arial,Helvetica,sans-serif;color:#25212f;-webkit-text-size-adjust:100%">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#f3f0f7">
+            <tr><td align="center" style="padding:32px 12px">
+              <table role="presentation" width="640" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:640px;background:#ffffff;border-radius:18px;overflow:hidden;box-shadow:0 8px 28px rgba(48,35,71,.10)">
+                <tr><td style="padding:24px 30px;background:#25212f;color:#ffffff">
+                  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>
+                    <td><div style="font-size:16px;font-weight:700">${BRAND_NAME}</div><div style="padding-top:4px;font-size:12px;color:#cfc7d8">Owner notification</div></td>
+                    <td align="right"><div style="display:inline-block;padding:7px 11px;border-radius:999px;background:#5d3fad;color:#ffffff;font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase">Now public</div></td>
+                  </tr></table>
+                </td></tr>
+                <tr><td style="padding:30px 30px 34px">
+                  <h1 style="margin:0 0 10px;font-size:23px;line-height:1.35;color:#25212f">Your scheduled ${escapeHtml(
+                    typeLabel.toLowerCase()
+                  )} is now public</h1>
+                  <p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#625c6f"><strong style="color:#302838">${escapeHtml(
+                    item.title || "Untitled resource"
+                  )}</strong> was published on schedule and visitors can see it now.</p>
+                  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;font-size:13px;line-height:1.5">${rows}</table>
+                  <div style="margin-top:22px">
+                    <a href="${escapeHtml(
+                      itemUrl
+                    )}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5d3fad;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700">View it &rarr;</a>
+                  </div>
+                </td></tr>
+                <tr><td style="padding:16px 30px;background:#faf9fc;border-top:1px solid #eeeaf2;font-size:11px;line-height:1.6;color:#8b8294">This is an automated owner alert from ${BRAND_NAME}. No action is required.</td></tr>
+              </table>
+            </td></tr>
+          </table>
+        </body>
+      </html>`,
+  };
+}
+
+// Tells the owner that an item they scheduled has just gone public.
+async function sendScheduledPublishNotification({ db, req, item }) {
+  const recipients = getDownloadRecipients();
+  const canUseResend = resendIsConfigured();
+  const canUseZoho = zohoIsConfigured();
+
+  if (!recipients.length || (!canUseResend && !canUseZoho)) {
+    console.warn(
+      "Scheduled publish email skipped: add DOWNLOAD_NOTIFICATION_EMAIL and Resend or Zoho credentials."
+    );
+    return { sent: 0, skipped: true };
+  }
+
+  const subsection = await db.getSubsection(item.subsection_id);
+  const section = subsection ? await db.getSection(subsection.section_id) : null;
+  const message = buildScheduledPublishEmail({
+    item,
+    section,
+    subsection,
+    baseUrl: getBaseUrl(req),
+    from: canUseResend ? getResendFrom() : getZohoFrom(),
+    to: recipients,
+  });
+
+  if (canUseResend) {
+    try {
+      return await sendWithResend([message]);
+    } catch (resendError) {
+      if (!canUseZoho) throw resendError;
+      console.error(
+        "Resend scheduled publish alert failed; retrying with Zoho:",
+        resendError.message
+      );
+      message.from = getZohoFrom();
+      const result = await sendWithZoho([message]);
+      return { ...result, fallbackFrom: "resend" };
+    }
+  }
+
+  return sendWithZoho([message]);
+}
+
 function buildAskUsEmail({ name, email, messageText, req, from, to }) {
   const now = new Date();
   const location = getVisitorLocation(req);
@@ -633,5 +753,6 @@ async function sendAskUsNotification({ req, name, email, message }) {
 module.exports = {
   sendNewItemNotification,
   sendDownloadNotification,
+  sendScheduledPublishNotification,
   sendAskUsNotification,
 };

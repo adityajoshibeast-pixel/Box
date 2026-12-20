@@ -32,8 +32,24 @@ const {
 const {
   sendNewItemNotification,
   sendDownloadNotification,
+  sendScheduledPublishNotification,
   sendAskUsNotification,
 } = require("./notifications");
+const { waitUntil } = require("@vercel/functions");
+
+// Runs work after the response without holding it up. On Vercel a function is
+// frozen as soon as it responds, so a bare un-awaited promise never finishes
+// (this is what silently dropped the owner emails); waitUntil keeps the
+// invocation alive until the work is done. Outside Vercel it is a no-op and
+// the promise simply runs on.
+function runInBackground(promise, label) {
+  const guarded = promise.catch((err) => console.error(`${label}:`, err));
+  try {
+    waitUntil(guarded);
+  } catch {
+    // Not in a Vercel request context.
+  }
+}
 
 const app = express();
 
@@ -76,6 +92,11 @@ async function publishDueScheduledItems(req) {
   const results = [];
 
   for (const item of publishedItems) {
+    try {
+      await sendScheduledPublishNotification({ db, req, item });
+    } catch (ownerError) {
+      console.error("Scheduled publish owner alert failed:", ownerError);
+    }
     try {
       const notification = await sendNewItemNotification({ db, req, item });
       results.push({ itemId: item.id, notification });
@@ -279,9 +300,7 @@ app.get("/api/admin/storage/usage", requireAdmin, async (_req, res) => {
 
 app.get("/api/sections", async (req, res, next) => {
   try {
-    publishDueScheduledItems(req).catch((err) =>
-      console.error("Background scheduled publish check failed:", err)
-    );
+    runInBackground(publishDueScheduledItems(req), "Background scheduled publish check failed");
     const sections = await db.listSections();
     res.set("Cache-Control", PUBLIC_NAVIGATION_CACHE);
     res.json(sections);
@@ -327,9 +346,7 @@ app.get("/api/subsections/:id", async (req, res, next) => {
 app.get("/api/subsections/:id/items", async (req, res, next) => {
   try {
     // Non-blocking background check so visitor response is served instantly
-    publishDueScheduledItems(req).catch((err) =>
-      console.error("Background scheduled publish check failed:", err)
-    );
+    runInBackground(publishDueScheduledItems(req), "Background scheduled publish check failed");
     const items = await db.listItems(req.params.id);
 
     res.set("Cache-Control", "private, no-store");
@@ -520,9 +537,10 @@ app.post("/api/items/:id/download", async (req, res, next) => {
     }
 
     // Send owner notification in background so download starts in milliseconds
-    sendDownloadNotification({ db, req, item }).catch((notificationError) => {
-      console.error("Download notification failed:", notificationError);
-    });
+    runInBackground(
+      sendDownloadNotification({ db, req, item }),
+      "Download notification failed"
+    );
 
     res.set("Cache-Control", "private, no-store");
     return res.json({ ok: true, downloadUrl: downloadUrl.toString() });
@@ -547,9 +565,10 @@ app.get("/api/items/:id/download", async (req, res, next) => {
       return res.status(404).json({ error: "Download is unavailable" });
     }
 
-    sendDownloadNotification({ db, req, item }).catch((notificationError) => {
-      console.error("Download notification failed:", notificationError);
-    });
+    runInBackground(
+      sendDownloadNotification({ db, req, item }),
+      "Download notification failed"
+    );
 
     res.set("Cache-Control", "private, no-store");
     return res.redirect(302, downloadUrl.toString());
@@ -853,9 +872,7 @@ admin.post(
 
 admin.get("/subsections/:id/items", async (req, res, next) => {
   try {
-    publishDueScheduledItems(req).catch((err) =>
-      console.error("Admin background publish check failed:", err)
-    );
+    runInBackground(publishDueScheduledItems(req), "Admin background publish check failed");
     const items = await db.listItems(req.params.id, { includePrivate: true });
     res.set("Cache-Control", "private, no-store");
     res.json(items);
