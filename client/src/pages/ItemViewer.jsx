@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import TopBar from "../components/TopBar.jsx";
 import Watermark from "../components/Watermark.jsx";
 import { ErrorState } from "../components/ViewerStates.jsx";
+import VideoPlayer from "../components/VideoPlayer.jsx";
 import { formatBytes, getItemUrls, Icon, TYPE_LABEL } from "../fileMeta.jsx";
 import { useUserProfile } from "../userProfile.jsx";
 import { useViewerChrome } from "../viewerChrome.jsx";
@@ -255,26 +256,12 @@ export default function ItemViewer() {
           </div>
         ) : isVideo ? (
           <div className="viewer-stage video-frame">
-            <video
-              controls
-              controlsList="nodownload noremoteplayback"
-              disablePictureInPicture
-              disableRemotePlayback
-              playsInline
-              preload="metadata"
-              className="video-player"
+            <VideoPlayer
               src={viewUrl}
               title={item.title}
-              onContextMenu={(e) => e.preventDefault()}
+              onReady={() => setMediaState("ready")}
               onError={() => setMediaState("error")}
-            >
-              Your browser does not support HTML video.
-            </video>
-            {mediaState === "error" && (
-              <p className="viewer-media-error" role="alert">
-                The video could not play here. Try downloading it.
-              </p>
-            )}
+            />
           </div>
         ) : (
           <div className={`viewer-stage img-frame ${mediaState === "loading" ? "is-loading" : ""}`}>

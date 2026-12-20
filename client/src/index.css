@@ -2171,12 +2171,102 @@ body {
   background: #0f0d17;
 }
 
+/* Our own video player: a plain <video> with no `controls` attribute (so
+   no browser UI of any kind draws on top of it) plus a control bar we
+   build and own completely below it. */
+.video-player-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.video-player-stage {
+  position: relative;
+}
+
 .viewer-shell .video-player {
+  display: block;
   width: 100%;
   max-height: min(78vh, 900px);
   aspect-ratio: 16 / 9;
   border-radius: 0;
   object-fit: contain;
+  background: #000;
+  cursor: pointer;
+}
+
+.video-center-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(20, 16, 36, 0.6);
+  color: #fff;
+  cursor: pointer;
+}
+
+.video-center-play:hover,
+.video-center-play:focus-visible {
+  background: rgba(93, 63, 173, 0.85);
+  outline: none;
+}
+
+.video-loading-card {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+}
+
+.video-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: #16111f;
+}
+
+.video-ctrl-btn {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #e9e4f7;
+  cursor: pointer;
+}
+
+.video-ctrl-btn:hover,
+.video-ctrl-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
+  outline: none;
+}
+
+.video-time {
+  flex: 0 0 auto;
+  min-width: 38px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #c7c0e0;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.video-seek {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 4px;
+  accent-color: #8969d8;
+  cursor: pointer;
 }
 
 .viewer-shell .img-frame {

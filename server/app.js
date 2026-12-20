@@ -499,7 +499,12 @@ app.get("/api/items/:id/open", async (req, res, next) => {
       return res.status(404).json({ error: "Not found" });
     }
 
-    if (!isOwnPageRequest(req)) {
+    // Mobile video playback (iOS Safari in particular hands range requests
+    // to its own media engine, which does not reliably carry a page's
+    // Referer) needs this request to go through even without one, so the
+    // Referer gate only applies to PDFs and images.
+    const isVideoItem = item.type === "mp4" || item.type === "video";
+    if (!isVideoItem && !isOwnPageRequest(req)) {
       return sendGoBackPage(res);
     }
 
