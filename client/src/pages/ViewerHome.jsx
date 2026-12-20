@@ -5,17 +5,21 @@ import TopBar from "../components/TopBar.jsx";
 import Watermark from "../components/Watermark.jsx";
 import { EmptyState, ErrorState, SkeletonGrid } from "../components/ViewerStates.jsx";
 import { Icon } from "../fileMeta.jsx";
+import { peekCached, remember } from "../itemData.js";
+import { warmSection } from "../warm.js";
 
 export default function ViewerHome() {
-  const [sections, setSections] = useState(null);
+  const [sections, setSections] = useState(() => peekCached("sections") ?? null);
   const [error, setError] = useState("");
 
   const load = useCallback(() => {
     setError("");
-    setSections(null);
+    // Keep showing the copy from earlier in this visit while it refreshes.
+    const cached = peekCached("sections") ?? null;
+    setSections(cached);
     api.getSections()
-      .then((data) => setSections(data || []))
-      .catch((err) => setError(err.message || "Something went wrong"));
+      .then((data) => setSections(remember("sections", data || [])))
+      .catch((err) => !cached && setError(err.message || "Something went wrong"));
   }, []);
 
   useEffect(() => {
@@ -42,7 +46,14 @@ export default function ViewerHome() {
         ) : (
           <div className="button-grid">
             {sections.map((s) => (
-              <Link key={s.id} to={`/s/${s.id}`} className="menu-btn menu-card">
+              <Link
+                key={s.id}
+                to={`/s/${s.id}`}
+                className="menu-btn menu-card"
+                onPointerEnter={() => warmSection(s)}
+                onFocus={() => warmSection(s)}
+                onPointerDown={() => warmSection(s)}
+              >
                 <span className="menu-card-icon">
                   <Icon name="folder" />
                 </span>

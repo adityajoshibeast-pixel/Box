@@ -5,36 +5,55 @@ import TopBar from "../components/TopBar.jsx";
 import Watermark from "../components/Watermark.jsx";
 import { EmptyState, ErrorState, SkeletonGrid } from "../components/ViewerStates.jsx";
 import { formatBytes, formatUploadDate, getLinkHost, Icon, TYPE_LABEL } from "../fileMeta.jsx";
+import {
+  peekCached,
+  preloadPdfViewer,
+  remember,
+  rememberItems,
+  startItem,
+  warmItem,
+  whenIdle,
+} from "../itemData.js";
 
 export default function ViewerSubsection() {
   const { sectionId, subsectionId } = useParams();
-  const [items, setItems] = useState(null);
-  const [subTitle, setSubTitle] = useState("");
+  // Start from the copy loaded earlier in this visit (if any) so coming back
+  // to a list is instant; it is refreshed in the background either way.
+  const [items, setItems] = useState(() => peekCached(`items:${subsectionId}`) ?? null);
+  const [subTitle, setSubTitle] = useState(() => peekCached(`subTitle:${subsectionId}`) || "");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
     setError("");
-    setItems(null);
+    const cachedItems = peekCached(`items:${subsectionId}`) ?? null;
+    setItems(cachedItems);
+    setSubTitle(peekCached(`subTitle:${subsectionId}`) || "");
+    rememberItems(cachedItems);
 
     const refreshItems = (isFirstLoad) => {
       api.getItems(subsectionId)
         .then((nextItems) => {
+          const list = remember(`items:${subsectionId}`, nextItems || []);
+          rememberItems(list);
           if (!active) return;
-          setItems(nextItems || []);
+          setItems(list);
           setError("");
         })
         .catch((err) => {
           console.error("Items refresh failed:", err);
           // A failed background refresh keeps the list that is already shown.
-          if (active && isFirstLoad) setError(err.message || "Something went wrong");
+          if (active && isFirstLoad && !cachedItems) setError(err.message || "Something went wrong");
         });
     };
 
     refreshItems(true);
     api.getSubsection(subsectionId)
-      .then((subsection) => active && setSubTitle(subsection.title))
+      .then((subsection) => {
+        remember(`subTitle:${subsectionId}`, subsection.title);
+        if (active) setSubTitle(subsection.title);
+      })
       .catch((err) => console.error("Subsection load failed:", err));
 
     // Scheduled files become public on their own, so keep the list fresh.
@@ -44,6 +63,14 @@ export default function ViewerSubsection() {
       window.clearInterval(timer);
     };
   }, [sectionId, subsectionId, attempt]);
+
+  // A list with PDFs in it: get the PDF viewer's code ready in the background
+  // so opening one only has to wait for the file itself.
+  const hasPdf = !!items?.some((it) => it.type === "pdf");
+  useEffect(() => {
+    if (!hasPdf) return undefined;
+    return whenIdle(() => preloadPdfViewer().catch(() => {}));
+  }, [hasPdf]);
 
   return (
     <div className="page viewer-shell">
@@ -130,7 +157,14 @@ function ItemCard({ item }) {
   }
 
   return (
-    <Link className={`menu-btn menu-card${uploadDate ? " menu-card-has-date" : ""}`} to={`/item/${item.id}`}>
+    <Link
+      className={`menu-btn menu-card${uploadDate ? " menu-card-has-date" : ""}`}
+      to={`/item/${item.id}`}
+      state={{ item }}
+      onPointerEnter={() => warmItem(item)}
+      onFocus={() => warmItem(item)}
+      onPointerDown={() => startItem(item)}
+    >
       {content}
     </Link>
   );

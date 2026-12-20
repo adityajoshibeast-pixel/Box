@@ -13,6 +13,7 @@ const {
 const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 
 const URL_EXPIRY_SECONDS = 3600; // 1 hour
+const { stableViewSigning, VIEW_CACHE_CONTROL } = require("./signing");
 
 let cachedClient = null;
 
@@ -89,8 +90,13 @@ async function getPresignedDownloadUrl(key, { filename, inline = false, contentT
     Key: key,
     ResponseContentDisposition: contentDisposition(filename || key, inline),
     ...(inline && contentType ? { ResponseContentType: contentType } : {}),
+    ...(inline ? { ResponseCacheControl: VIEW_CACHE_CONTROL } : {}),
   });
-  return getSignedUrl(getClient(), command, { expiresIn: URL_EXPIRY_SECONDS });
+  return getSignedUrl(
+    getClient(),
+    command,
+    inline ? stableViewSigning() : { expiresIn: URL_EXPIRY_SECONDS }
+  );
 }
 
 // Returns { size, contentType } or null when the object does not exist.

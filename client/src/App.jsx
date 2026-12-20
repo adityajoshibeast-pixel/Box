@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Routes, Route, Link, useLocation } from "react-router-dom";
 import UpdateSignup from "./components/UpdateSignup.jsx";
 import {
@@ -7,6 +7,7 @@ import {
   UserProfileContext,
 } from "./userProfile.jsx";
 import { ViewerChromeContext } from "./viewerChrome.jsx";
+import { whenIdle } from "./itemData.js";
 
 // Keep the first download focused on the public entry screen. Each page is
 // fetched only when it is visited, so the admin tools and file viewer never
@@ -30,6 +31,19 @@ export default function App() {
   );
   const [editingUsername, setEditingUsername] = useState(false);
   const [hideSignup, setHideSignup] = useState(false);
+
+  // Once the first screen is up and the browser is idle, fetch the code for
+  // the other visitor pages (a few KB each) so moving between them never
+  // waits on the network. The admin tools stay out of this.
+  useEffect(() => {
+    if (isAdmin) return undefined;
+    return whenIdle(() => {
+      import("./pages/ViewerHome.jsx").catch(() => {});
+      import("./pages/ViewerSection.jsx").catch(() => {});
+      import("./pages/ViewerSubsection.jsx").catch(() => {});
+      import("./pages/ItemViewer.jsx").catch(() => {});
+    });
+  }, [isAdmin]);
 
   const saveUsername = (nextUsername) => {
     const normalized = normalizeUsername(nextUsername);

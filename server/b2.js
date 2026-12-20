@@ -1,6 +1,8 @@
 const { S3Client, DeleteObjectCommand, PutObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectVersionsCommand } = require("@aws-sdk/client-s3");
 const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 
+const { stableViewSigning, VIEW_CACHE_CONTROL } = require("./signing");
+
 const BUCKET = process.env.B2_BUCKET_NAME;
 
 const client = new S3Client({
@@ -47,10 +49,14 @@ async function getPresignedDownloadUrl(key, { download, filename, contentType } 
       : {
           ResponseContentDisposition: `inline; filename="${filename || key}"`,
           ...(contentType ? { ResponseContentType: contentType } : {}),
-          ResponseCacheControl: "public, max-age=300",
+          ResponseCacheControl: VIEW_CACHE_CONTROL,
         }),
   });
-  return getSignedUrl(client, command, { expiresIn: 3600 }); // 1 hour
+  return getSignedUrl(
+    client,
+    command,
+    download ? { expiresIn: 3600 } : stableViewSigning()
+  );
 }
 
 async function deleteB2File(key) {

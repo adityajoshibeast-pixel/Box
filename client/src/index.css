@@ -903,8 +903,9 @@ body {
   gap: 1px;
   padding: 8px 14px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(6px);
+  /* Always on screen, so no backdrop blur: blurring whatever scrolls
+     underneath costs a repaint on every frame. */
+  background: rgba(255, 255, 255, 0.9);
   box-shadow: 0 4px 14px -6px rgba(93, 63, 173, 0.25);
   text-decoration: none;
   opacity: 0.62;
@@ -976,9 +977,8 @@ body {
   gap: 10px 12px;
   border: 1px solid rgba(137, 105, 216, 0.24);
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.96);
+  background: rgba(255, 255, 255, 0.98);
   box-shadow: 0 18px 48px -14px rgba(71, 47, 132, 0.42);
-  backdrop-filter: blur(14px);
   animation: signup-arrive 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -1116,10 +1116,9 @@ body {
   padding: 11px 15px;
   border: 1px solid rgba(137, 105, 216, 0.28);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.97);
   color: #5d3fad;
   box-shadow: 0 9px 24px -9px rgba(71, 47, 132, 0.42);
-  backdrop-filter: blur(10px);
   font-family: var(--font-body);
   font-size: 11px;
   font-weight: 700;
@@ -1609,12 +1608,23 @@ body {
 /* ---------- Viewer: full-width pastel backdrop ---------- */
 @supports selector(body:has(a)) {
   body:has(.viewer-shell) {
+    background: #fbfaff;
+  }
+
+  /* The backdrop sits on its own fixed layer. A `background-attachment:
+     fixed` body is repainted on every scroll frame; this is painted once
+     and simply stays put while the page scrolls over it. */
+  body:has(.viewer-shell)::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
     background:
       radial-gradient(circle at 12% 8%, #f4ecff 0%, transparent 45%),
       radial-gradient(circle at 88% 15%, #e4f7ef 0%, transparent 40%),
       radial-gradient(circle at 50% 100%, #fff1e9 0%, transparent 45%),
       #fbfaff;
-    background-attachment: fixed;
   }
 
   body:has(.viewer-shell) .viewer-shell {
@@ -2088,6 +2098,25 @@ body {
   background: #fff;
   box-shadow: 0 8px 24px -14px rgba(31, 22, 56, 0.45);
   user-select: none;
+  transition: opacity 0.15s ease;
+}
+
+/* Nothing drawn yet: the loading card stands in for the page. */
+.pdf-canvas.is-empty {
+  display: none;
+}
+
+/* The next page is on its way; the current one stays up, slightly dimmed. */
+.pdf-canvas.is-updating {
+  opacity: 0.6;
+}
+
+.pdf-pager-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  vertical-align: -1px;
 }
 
 .pdf-loading-card {

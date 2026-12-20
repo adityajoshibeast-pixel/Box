@@ -516,6 +516,36 @@ app.get("/api/items/:id/open", async (req, res, next) => {
   }
 });
 
+// The signed address of an item's file plus its size, as JSON. The PDF viewer
+// uses this to fetch the file straight from storage in byte ranges, so it can
+// show the first page without downloading the whole document. Same exposure
+// as /open above, which hands out the same URL as a redirect.
+app.get("/api/items/:id/view-url", async (req, res, next) => {
+  try {
+    const item = await db.getItem(req.params.id);
+    res.set("Cache-Control", "private, no-store");
+    if (!item || !FILE_TYPES.includes(item.type)) {
+      return res.status(404).json({ error: "Not found" });
+    }
+    if (!isOwnPageRequest(req)) {
+      return res.status(403).json({ error: "Open this file from its page" });
+    }
+
+    try {
+      const [url, sized] = await Promise.all([
+        resolveFileUrl(item),
+        withItemSize(item),
+      ]);
+      res.json({ url, size: Number(sized.size) || 0 });
+    } catch (resolveErr) {
+      console.error("View URL error:", resolveErr.message);
+      res.status(404).json({ error: "File is unavailable" });
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
 async function resolveDownloadUrl(item) {
   return new URL(await resolveFileUrl(item, { download: true }));
 }

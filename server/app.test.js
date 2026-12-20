@@ -549,6 +549,24 @@ test("open redirects by storage and is never cached", async (t) => {
   });
   assert.equal(wrongOrigin.status, 403);
 
+  // The PDF viewer asks for the signed address as JSON so it can fetch byte
+  // ranges itself. Same gate, and view URLs are stable within a window so
+  // the browser cache can reuse what it already downloaded.
+  const viewUrl = async (id, headers = { referer: `${base}/item/${id}` }) =>
+    fetch(`${base}/api/items/${id}/view-url`, { headers });
+  const r2Json = await viewUrl("r2-item");
+  assert.equal(r2Json.status, 200);
+  assert.equal(r2Json.headers.get("cache-control"), "private, no-store");
+  const r2Body = await r2Json.json();
+  assert.equal(new URL(r2Body.url).host, "test-account.r2.cloudflarestorage.com");
+  assert.match(new URL(r2Body.url).searchParams.get("response-content-disposition"), /^inline/);
+  assert.equal((await (await viewUrl("r2-item")).json()).url, r2Body.url);
+  assert.equal(r2Body.url, (await open("r2-item/open")).headers.get("location"));
+  assert.match((await (await viewUrl("b2-item")).json()).url, /backblazeb2\.com/);
+  assert.equal((await (await viewUrl("blob-item")).json()).url, items["blob-item"].file_url);
+  assert.equal((await viewUrl("link-item")).status, 404);
+  assert.equal((await viewUrl("r2-item", {})).status, 403);
+
   // The download-logging endpoint hands back the same kind of URL.
   const logged = await fetch(`${base}/api/items/r2-item/download`, {
     method: "POST",

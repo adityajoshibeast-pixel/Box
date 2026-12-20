@@ -27,6 +27,8 @@ export const api = {
   getSubsection: (id) => request(`/subsections/${id}`),
   getItems: (subsectionId) => request(`/subsections/${subsectionId}/items`),
   getItem: (id) => request(`/items/${id}`),
+  // { url, size }: the signed address of the file, for reading it in ranges.
+  getItemViewUrl: (id) => request(`/items/${id}/view-url`, { cache: "no-store" }),
   subscribe: (email, website = "") =>
     request("/subscribe", { method: "POST", body: JSON.stringify({ email, website }) }),
   unsubscribe: (token) =>

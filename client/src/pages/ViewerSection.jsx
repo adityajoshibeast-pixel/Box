@@ -5,22 +5,33 @@ import TopBar from "../components/TopBar.jsx";
 import Watermark from "../components/Watermark.jsx";
 import { EmptyState, ErrorState, SkeletonGrid } from "../components/ViewerStates.jsx";
 import { Icon } from "../fileMeta.jsx";
+import { peekCached, remember } from "../itemData.js";
+import { warmSubsection } from "../warm.js";
 
 export default function ViewerSection() {
   const { sectionId } = useParams();
-  const [subsections, setSubsections] = useState(null);
-  const [sectionTitle, setSectionTitle] = useState("");
+  const [subsections, setSubsections] = useState(() => peekCached(`subsections:${sectionId}`) ?? null);
+  const [sectionTitle, setSectionTitle] = useState(() => peekCached(`sectionTitle:${sectionId}`) || "");
   const [error, setError] = useState("");
 
   const load = useCallback(() => {
     let active = true;
     setError("");
-    setSubsections(null);
+    // Keep showing the copy from earlier in this visit while it refreshes.
+    const cached = peekCached(`subsections:${sectionId}`) ?? null;
+    setSubsections(cached);
+    setSectionTitle(peekCached(`sectionTitle:${sectionId}`) || "");
     api.getSubsections(sectionId)
-      .then((data) => active && setSubsections(data || []))
-      .catch((err) => active && setError(err.message || "Something went wrong"));
+      .then((data) => {
+        const list = remember(`subsections:${sectionId}`, data || []);
+        if (active) setSubsections(list);
+      })
+      .catch((err) => active && !cached && setError(err.message || "Something went wrong"));
     api.getSection(sectionId)
-      .then((section) => active && setSectionTitle(section.title))
+      .then((section) => {
+        remember(`sectionTitle:${sectionId}`, section.title);
+        if (active) setSectionTitle(section.title);
+      })
       .catch((err) => console.error("Section load failed:", err));
     return () => {
       active = false;
@@ -53,7 +64,14 @@ export default function ViewerSection() {
         ) : (
           <div className="button-grid">
             {subsections.map((ss) => (
-              <Link key={ss.id} to={`/s/${sectionId}/ss/${ss.id}`} className="menu-btn menu-card">
+              <Link
+                key={ss.id}
+                to={`/s/${sectionId}/ss/${ss.id}`}
+                className="menu-btn menu-card"
+                onPointerEnter={() => warmSubsection(ss)}
+                onFocus={() => warmSubsection(ss)}
+                onPointerDown={() => warmSubsection(ss)}
+              >
                 <span className="menu-card-icon">
                   <Icon name="folder" />
                 </span>

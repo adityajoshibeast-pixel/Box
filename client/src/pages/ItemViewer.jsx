@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect, lazy, Suspense } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import TopBar from "../components/TopBar.jsx";
 import Watermark from "../components/Watermark.jsx";
@@ -7,10 +7,26 @@ import { ErrorState } from "../components/ViewerStates.jsx";
 import { formatBytes, getItemUrls, Icon, TYPE_LABEL } from "../fileMeta.jsx";
 import { useUserProfile } from "../userProfile.jsx";
 import { useViewerChrome } from "../viewerChrome.jsx";
+import {
+  loadItem,
+  openPdfSource,
+  peekCached,
+  peekItem,
+  preloadPdfViewer,
+  remember,
+} from "../itemData.js";
 
 // pdf.js is a sizeable library, so it is only fetched for someone actually
 // opening a PDF — video and image views never pay for it.
-const PdfViewer = lazy(() => import("../components/PdfViewer.jsx"));
+const PdfViewer = lazy(preloadPdfViewer);
+
+// Everything a PDF needs is started together, the moment we know it is one,
+// rather than one step after another: the viewer code and the file itself.
+function startPdf(item) {
+  if (item?.type !== "pdf") return;
+  preloadPdfViewer().catch(() => {});
+  openPdfSource(item.id);
+}
 
 const NAME_KEY = "viewer_name";
 const TYPE_HEADING = { pdf: "PDF document", img: "Image", mp4: "Video", video: "Video" };
@@ -19,8 +35,15 @@ export default function ItemViewer() {
   const { itemId } = useParams();
   const { username } = useUserProfile();
   const { setHideSignup } = useViewerChrome();
-  const [item, setItem] = useState(null);
-  const [backTo, setBackTo] = useState("/");
+  const location = useLocation();
+  // Coming from a list, the file's details are already known, so the page
+  // can be drawn at once instead of waiting for another request.
+  const known = () => {
+    const fromList = location.state?.item;
+    return (fromList?.id === itemId ? fromList : null) || peekItem(itemId);
+  };
+  const [item, setItem] = useState(known);
+  const [backTo, setBackTo] = useState(() => peekCached(`back:${itemId}`) || "/");
   const [error, setError] = useState("");
   const [showPrompt, setShowPrompt] = useState(false);
   const [name, setName] = useState("");
@@ -31,23 +54,41 @@ export default function ItemViewer() {
 
   useEffect(() => {
     let active = true;
-    setItem(null);
+    const already = known();
+    setItem(already);
     setError("");
-    setBackTo("/");
+    setBackTo(peekCached(`back:${itemId}`) || "/");
     setMediaState("loading");
+    // Started once per file: the viewer takes over the download it begins.
+    let pdfStarted = false;
+    const startPdfOnce = (candidate) => {
+      if (pdfStarted || candidate?.type !== "pdf") return;
+      pdfStarted = true;
+      startPdf(candidate);
+    };
+    startPdfOnce(already);
 
-    api.getItem(itemId)
+    // Send "Back" to the list this file came from rather than the home page.
+    const findBack = (subsectionId) => {
+      if (!subsectionId || peekCached(`back:${itemId}`)) return;
+      api.getSubsection(subsectionId)
+        .then((sub) => {
+          if (!sub?.section_id) return;
+          const path = remember(`back:${itemId}`, `/s/${sub.section_id}/ss/${sub.id}`);
+          if (active) setBackTo(path);
+        })
+        .catch(() => {});
+    };
+    findBack(already?.subsection_id);
+
+    // Always confirm with the server: it is what says the file still exists
+    // and is public, and it fills in details a list may not have had.
+    loadItem(itemId)
       .then((loaded) => {
         if (!active) return;
         setItem(loaded);
-        // Send "Back" to the list this file came from rather than the home page.
-        if (loaded?.subsection_id) {
-          api.getSubsection(loaded.subsection_id)
-            .then((sub) => {
-              if (active && sub?.section_id) setBackTo(`/s/${sub.section_id}/ss/${sub.id}`);
-            })
-            .catch(() => {});
-        }
+        startPdfOnce(loaded);
+        findBack(loaded?.subsection_id);
       })
       .catch((e) => active && setError(e.message));
 
@@ -205,7 +246,7 @@ export default function ItemViewer() {
               }
             >
               <PdfViewer
-                src={viewUrl}
+                itemId={item.id}
                 title={item.title}
                 onReady={() => setMediaState("ready")}
                 onError={() => setMediaState("error")}
