@@ -414,8 +414,8 @@
   filter: brightness(1.1);
 }
 
-/* Username Chip */
-.viewer-shell .username-chip {
+/* Account Chip */
+.viewer-shell .account-chip {
   border-color: rgba(255, 117, 24, 0.35);
   background: rgba(24, 13, 38, 0.85);
   color: #f3e8ff;
@@ -423,13 +423,13 @@
   backdrop-filter: blur(8px);
 }
 
-.viewer-shell .username-avatar {
+.viewer-shell .account-avatar {
   background: linear-gradient(135deg, #ff7518, #9d4edd);
   color: #ffffff;
   box-shadow: 0 0 10px rgba(255, 117, 24, 0.5);
 }
 
-.viewer-shell .username-change-label {
+.viewer-shell .account-chip-action {
   color: #fba96b;
 }
 
@@ -497,8 +497,8 @@
   box-shadow: 0 4px 14px rgba(255, 117, 24, 0.4);
 }
 
-/* Username Gate & Modal Cards */
-.username-gate {
+/* Sign-in Window & Modal Cards */
+.account-gate {
   min-height: 100vh;
   display: grid;
   place-items: center;
@@ -509,7 +509,7 @@
   color: #f3e8ff;
 }
 
-.username-card,
+.account-card,
 .name-card {
   border: 1px solid rgba(255, 117, 24, 0.35);
   background: rgba(24, 13, 40, 0.95);
@@ -518,7 +518,7 @@
   backdrop-filter: blur(12px);
 }
 
-.username-card h1,
+.account-card h1,
 .name-card h3 {
   font-family: "Creepster", "Manrope", system-ui, sans-serif;
   color: #ff9e2c;
@@ -526,19 +526,19 @@
   text-shadow: 0 0 10px rgba(255, 117, 24, 0.5);
 }
 
-.username-copy,
+.account-copy,
 .name-card .hint {
   color: #b5a8cb;
 }
 
-.username-card input,
+.account-card input,
 .name-card input[type="text"] {
   background: rgba(13, 7, 23, 0.85);
   border: 1px solid rgba(157, 78, 221, 0.45);
   color: #fff;
 }
 
-.username-card input:focus,
+.account-card input:focus,
 .name-card input[type="text"]:focus {
   border-color: #ff7518;
   box-shadow: 0 0 0 3px rgba(255, 117, 24, 0.3);
@@ -1330,7 +1330,7 @@ body {
 .viewer-shell .topbar-title,
 .hero-copy h2,
 .hero-copy h2 span,
-.username-card h1,
+.account-card h1,
 .name-card h3 {
   font-family: "Manrope", system-ui, sans-serif;
   letter-spacing: -0.035em;

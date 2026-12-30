@@ -30,7 +30,9 @@ const TYPE_LABELS = {
 };
 
 const DOWNLOAD_HEADER_LABELS = {
-  username: "Visitor username",
+  visitorName: "Visitor name",
+  visitorEmail: "Visitor email",
+  signedInWith: "Signed in with",
   fileName: "File name",
   title: "Resource title",
   type: "File type",
@@ -259,13 +261,14 @@ function getDeviceDetails(req) {
   return { browser, operatingSystem, device, language, userAgent };
 }
 
-function buildDownloadEmail({ item, section, subsection, req, from, to }) {
+function buildDownloadEmail({ item, section, subsection, req, user, from, to }) {
   const now = new Date();
   const location = getVisitorLocation(req);
   const device = getDeviceDetails(req);
-  const username = String(req.body?.username || "").trim().slice(0, 40);
   const details = {
-    username: username || "Not provided",
+    visitorName: user.name,
+    visitorEmail: user.email,
+    signedInWith: user.method === "google" ? "Google account" : "Email code",
     fileName: item.original_name || item.title || "Unnamed file",
     title: item.title || "Untitled resource",
     type: TYPE_LABELS[item.type] || item.type || "File",
@@ -301,7 +304,7 @@ function buildDownloadEmail({ item, section, subsection, req, from, to }) {
   const text = [
     `${BRAND_NAME.toUpperCase()} — DOWNLOAD ALERT`,
     "",
-    "A file download was initiated.",
+    `${details.visitorName} started a file download.`,
     "",
     ...Object.entries(DOWNLOAD_HEADER_LABELS).map(
       ([key, label]) => `${label}: ${details[key]}`
@@ -340,7 +343,9 @@ function buildDownloadEmail({ item, section, subsection, req, from, to }) {
                   <h1 style="margin:0 0 10px;font-size:24px;line-height:1.35;color:#25212f">A file download was initiated</h1>
                   <p style="margin:0;font-size:15px;line-height:1.7;color:#625c6f"><strong style="color:#302838">${escapeHtml(
                     details.fileName
-                  )}</strong> was requested from your resource library.</p>
+                  )}</strong> was requested by <strong style="color:#302838">${escapeHtml(
+                    details.visitorName
+                  )}</strong>.</p>
                 </td></tr>
                 <tr><td class="alert-pad" style="padding:4px 34px 34px">
                   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;margin-bottom:20px;background:#f8f5fd;border:1px solid #e5dcf4;border-radius:12px">
@@ -452,7 +457,7 @@ async function sendNewItemNotification({ db, req, item }) {
     : sendWithResend(messages);
 }
 
-async function sendDownloadNotification({ db, req, item }) {
+async function sendDownloadNotification({ db, req, item, user }) {
   const recipients = getDownloadRecipients();
   const canUseResend = resendIsConfigured();
   const canUseZoho = zohoIsConfigured();
@@ -471,6 +476,7 @@ async function sendDownloadNotification({ db, req, item }) {
     section,
     subsection,
     req,
+    user,
     from: canUseResend ? getResendFrom() : getZohoFrom(),
     to: recipients,
   });
@@ -750,7 +756,46 @@ async function sendAskUsNotification({ req, name, email, message }) {
   return sendWithZoho([emailMessage]);
 }
 
+function canSendLoginCode() {
+  return zohoIsConfigured() || resendIsConfigured();
+}
+
+// The one-time code for email sign-in. Zoho first, like subscriber emails:
+// Resend only reaches other people's inboxes with a verified sending domain.
+// Nothing the requester typed is echoed here, so the form cannot be used to
+// send someone else a message of their choosing.
+async function sendLoginCode({ email, code }) {
+  const useZoho = zohoIsConfigured();
+  const message = {
+    from: useZoho ? getZohoFrom() : getResendFrom(),
+    to: [email],
+    subject: `${code} is your ${BRAND_NAME} sign-in code`,
+    text: [
+      `Your ${BRAND_NAME} sign-in code is ${code}`,
+      "",
+      "It works for 10 minutes. If you did not ask for it, you can ignore this email.",
+    ].join("\n"),
+    html: `<!doctype html>
+      <html lang="en">
+        <body style="margin:0;padding:32px 12px;background:#f3f0f7;font-family:Arial,Helvetica,sans-serif;color:#25212f">
+          <table role="presentation" align="center" width="460" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:460px;background:#ffffff;border-radius:18px">
+            <tr><td style="padding:30px 32px">
+              <div style="font-size:16px;font-weight:700;color:#5d3fad">${BRAND_NAME}</div>
+              <p style="margin:18px 0 10px;font-size:15px;line-height:1.6">Your sign-in code is</p>
+              <div style="padding:16px;border-radius:12px;background:#f8f5fd;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px">${code}</div>
+              <p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:#716a7d">It works for 10 minutes. If you did not ask for it, you can ignore this email.</p>
+            </td></tr>
+          </table>
+        </body>
+      </html>`,
+  };
+  return useZoho ? sendWithZoho([message]) : sendWithResend([message]);
+}
+
 module.exports = {
+  sendLoginCode,
+  canSendLoginCode,
+  getClientIp,
   sendNewItemNotification,
   sendDownloadNotification,
   sendScheduledPublishNotification,

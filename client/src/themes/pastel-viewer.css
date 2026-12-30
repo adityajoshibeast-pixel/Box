@@ -93,12 +93,12 @@
   background: #a488e0;
 }
 
-.viewer-shell .username-chip {
+.viewer-shell .account-chip {
   border-color: rgba(93, 63, 173, 0.2);
   color: var(--p-ink);
 }
 
-.viewer-shell .username-avatar {
+.viewer-shell .account-avatar {
   background: #5d3fad;
 }
 

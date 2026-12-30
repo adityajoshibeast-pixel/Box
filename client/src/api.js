@@ -13,7 +13,9 @@ async function request(path, options = {}) {
     } catch {
       /* ignore */
     }
-    throw new Error(msg);
+    const error = new Error(msg);
+    error.status = res.status;
+    throw error;
   }
   if (res.status === 204) return null;
   return res.json();
@@ -38,6 +40,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, email, message, website }),
     }),
+
+  // visitor account
+  getAccount: () => request("/auth/me", { cache: "no-store" }),
+  signInWithGoogle: (credential) =>
+    request("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }),
+  startEmailSignIn: (name, email) =>
+    request("/auth/email/start", { method: "POST", body: JSON.stringify({ name, email }) }),
+  finishEmailSignIn: (email, code) =>
+    request("/auth/email/verify", { method: "POST", body: JSON.stringify({ email, code }) }),
+  signOut: () => request("/auth/logout", { method: "POST" }),
 
   // admin auth
   login: (password) => request("/admin/login", { method: "POST", body: JSON.stringify({ password }) }),
@@ -89,10 +101,6 @@ export const api = {
   getStorageUploadUrl: (storage, filename, contentType) =>
     request("/admin/storage/presign", { method: "POST", body: JSON.stringify({ storage, filename, contentType }) }),
 
-  // download tracking
-  logDownload: (id, name) =>
-    request(`/items/${id}/download`, {
-      method: "POST",
-      body: JSON.stringify({ name, username: name }),
-    }),
+  // { downloadUrl }: needs a signed-in visitor (401 otherwise)
+  startDownload: (id) => request(`/items/${id}/download`, { method: "POST" }),
 };

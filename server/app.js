@@ -10,6 +10,18 @@ const {
   COOKIE_NAME,
 } = require("./auth");
 
+const {
+  USER_COOKIE,
+  userCookieOpts,
+  cleanName,
+  cleanEmail,
+  createUserToken,
+  readUser,
+  googleClientId,
+  verifyGoogleCredential,
+  newLoginCode,
+  hashLoginCode,
+} = require("./userAuth");
 const { deleteFile } = require("./blob");
 const { deleteCloudinaryFile } = require("./cloudinary");
 const { nanoid } = require("nanoid");
@@ -34,6 +46,9 @@ const {
   sendDownloadNotification,
   sendScheduledPublishNotification,
   sendAskUsNotification,
+  sendLoginCode,
+  canSendLoginCode,
+  getClientIp,
 } = require("./notifications");
 const { waitUntil } = require("@vercel/functions");
 
@@ -154,6 +169,108 @@ app.get("/api/admin/check", (req, res) => {
   res.json({
     authed: !!token && verifyToken(token),
   });
+});
+
+// --------------------------------------------------
+// VISITOR SIGN-IN (Google, or a code sent by email)
+// --------------------------------------------------
+
+const publicUser = ({ name, email, method }) => ({ name, email, method });
+
+function signIn(res, user) {
+  res.cookie(USER_COOKIE, createUserToken(user), userCookieOpts);
+  res.json({ user: publicUser(user) });
+}
+
+app.get("/api/auth/me", (req, res) => {
+  const user = readUser(req);
+  res.set("Cache-Control", "private, no-store");
+  res.json({
+    user: user && publicUser(user),
+    googleClientId: googleClientId() || null,
+    emailSignIn: canSendLoginCode(),
+  });
+});
+
+app.post("/api/auth/logout", (_req, res) => {
+  const { maxAge, ...opts } = userCookieOpts;
+  res.clearCookie(USER_COOKIE, opts);
+  res.json({ ok: true });
+});
+
+app.post("/api/auth/google", async (req, res, next) => {
+  try {
+    if (!googleClientId()) {
+      return res.status(503).json({ error: "Google sign-in is not set up yet." });
+    }
+    const user = await verifyGoogleCredential(req.body?.credential);
+    if (!user) {
+      return res.status(401).json({ error: "Google sign-in failed. Please try again." });
+    }
+    signIn(res, user);
+  } catch (err) {
+    next(err);
+  }
+});
+
+const codeRequests = new Map();
+
+app.post("/api/auth/email/start", async (req, res, next) => {
+  try {
+    const name = cleanName(req.body?.name);
+    const email = cleanEmail(req.body?.email);
+    if (name.length < 2) {
+      return res.status(400).json({ error: "Please enter your name (at least 2 characters)." });
+    }
+    if (!email) return res.status(400).json({ error: "Please enter a valid email address." });
+    if (!canSendLoginCode()) {
+      return res.status(503).json({ error: "Email sign-in is not set up yet." });
+    }
+
+    const ip = getClientIp(req);
+    const now = Date.now();
+    const recent = (codeRequests.get(ip) || []).filter((time) => now - time < 60 * 60 * 1000);
+    if (recent.length >= 20) {
+      return res.status(429).json({ error: "Too many attempts. Please try again later." });
+    }
+    codeRequests.set(ip, [...recent, now]);
+
+    const code = newLoginCode();
+    const saved = await db.saveLoginCode({ email, name, codeHash: hashLoginCode(email, code) });
+    if (!saved) {
+      return res.status(429).json({
+        error: "A code was sent recently. Check your inbox and spam folder, or try again in a while.",
+      });
+    }
+    try {
+      await sendLoginCode({ email, code });
+    } catch (mailErr) {
+      console.error("Sign-in code email failed:", mailErr);
+      return res.status(502).json({
+        error: "The code could not be sent. Please try again in a minute.",
+      });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post("/api/auth/email/verify", async (req, res, next) => {
+  try {
+    const email = cleanEmail(req.body?.email);
+    const code = String(req.body?.code || "").replace(/\s/g, "");
+    const match =
+      email && /^\d{6}$/.test(code)
+        ? await db.useLoginCode({ email, codeHash: hashLoginCode(email, code) })
+        : null;
+    if (!match) {
+      return res.status(401).json({ error: "That code is wrong or has expired." });
+    }
+    signIn(res, { name: match.name, email, method: "email" });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // --------------------------------------------------
@@ -343,6 +460,15 @@ app.get("/api/subsections/:id", async (req, res, next) => {
   }
 });
 
+// What visitors may see of an item. Older Cloudinary / Vercel Blob files have a
+// permanent public address saved on the item; sending it out would let anyone
+// download the file without signing in, so storage details stay on the server.
+function toVisitorItem(item) {
+  if (!item) return item;
+  const { file_url, download_url, public_id, resource_type, key, ...visible } = item;
+  return visible;
+}
+
 app.get("/api/subsections/:id/items", async (req, res, next) => {
   try {
     // Non-blocking background check so visitor response is served instantly
@@ -350,7 +476,7 @@ app.get("/api/subsections/:id/items", async (req, res, next) => {
     const items = await db.listItems(req.params.id);
 
     res.set("Cache-Control", "private, no-store");
-    res.json(items);
+    res.json(items.map(toVisitorItem));
   } catch (err) {
     next(err);
   }
@@ -366,7 +492,7 @@ app.get("/api/items/:id", async (req, res, next) => {
       });
     }
 
-    res.json(await withItemSize(item));
+    res.json(toVisitorItem(await withItemSize(item)));
   } catch (err) {
     next(err);
   }
@@ -434,8 +560,15 @@ function isOwnPageRequest(req) {
   }
 }
 
-function sendGoBackPage(res) {
-  res.status(403).type("html").send(`<!doctype html>
+function sendGoBackPage(
+  res,
+  {
+    status = 403,
+    title = "This link can't be opened directly",
+    text = "Please go back to the file's page and use the Download button there.",
+  } = {}
+) {
+  res.status(status).type("html").send(`<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -450,8 +583,8 @@ function sendGoBackPage(res) {
   </head>
   <body>
     <div class="card">
-      <h1>This link can't be opened directly</h1>
-      <p>Please go back to the file's page and use the Download button there.</p>
+      <h1>${title}</h1>
+      <p>${text}</p>
     </div>
   </body>
 </html>`);
@@ -488,9 +621,10 @@ async function resolveFileUrl(item, { download = false } = {}) {
   return url.toString();
 }
 
-// View (inline) or, with ?download=1, download (attachment) an item's file.
-// Public, no auth needed (same as viewing the item itself). Never cached:
-// the signed target expires, and visibility can change at any time.
+// View an item's file inline. Public, no sign-in needed (same as viewing the
+// item itself). Never cached: the signed target expires, and visibility can
+// change at any time. Old ?download=1 links go to the download route, which
+// asks for sign-in and alerts the owner.
 app.get("/api/items/:id/open", async (req, res, next) => {
   try {
     const item = await db.getItem(req.params.id);
@@ -498,19 +632,25 @@ app.get("/api/items/:id/open", async (req, res, next) => {
     if (!item || !FILE_TYPES.includes(item.type)) {
       return res.status(404).json({ error: "Not found" });
     }
+    if (req.query.download === "1") {
+      return res.redirect(302, `/api/items/${encodeURIComponent(item.id)}/download`);
+    }
 
     // Mobile video playback (iOS Safari in particular hands range requests
     // to its own media engine, which does not reliably carry a page's
     // Referer) needs this request to go through even without one, so the
-    // Referer gate only applies to PDFs and images.
+    // Referer gate only applies to PDFs and images. A video opened as a page
+    // of its own (pasted link, new tab) is still turned away: browsers mark
+    // that as a navigation, which a <video> element never is.
     const isVideoItem = item.type === "mp4" || item.type === "video";
-    if (!isVideoItem && !isOwnPageRequest(req)) {
+    const isNavigation = req.get("sec-fetch-mode") === "navigate";
+    if (isVideoItem ? isNavigation : !isOwnPageRequest(req)) {
       return sendGoBackPage(res);
     }
 
     let url;
     try {
-      url = await resolveFileUrl(item, { download: req.query.download === "1" });
+      url = await resolveFileUrl(item);
     } catch (resolveErr) {
       console.error("Open file error:", resolveErr.message);
       return res.status(404).json({ error: "File is unavailable" });
@@ -555,8 +695,14 @@ async function resolveDownloadUrl(item) {
   return new URL(await resolveFileUrl(item, { download: true }));
 }
 
+// Downloading needs a signed-in visitor. The name and email in the owner's
+// alert come from their verified session, never from the request body.
 app.post("/api/items/:id/download", async (req, res, next) => {
   try {
+    const user = readUser(req);
+    res.set("Cache-Control", "private, no-store");
+    if (!user) return res.status(401).json({ error: "Please sign in to download files." });
+
     const item = await db.getItem(req.params.id);
 
     if (!item || !FILE_TYPES.includes(item.type)) {
@@ -573,11 +719,10 @@ app.post("/api/items/:id/download", async (req, res, next) => {
 
     // Send owner notification in background so download starts in milliseconds
     runInBackground(
-      sendDownloadNotification({ db, req, item }),
+      sendDownloadNotification({ db, req, item, user }),
       "Download notification failed"
     );
 
-    res.set("Cache-Control", "private, no-store");
     return res.json({ ok: true, downloadUrl: downloadUrl.toString() });
   } catch (err) {
     next(err);
@@ -586,6 +731,16 @@ app.post("/api/items/:id/download", async (req, res, next) => {
 
 app.get("/api/items/:id/download", async (req, res, next) => {
   try {
+    const user = readUser(req);
+    res.set("Cache-Control", "private, no-store");
+    if (!user) {
+      return sendGoBackPage(res, {
+        status: 401,
+        title: "Please sign in to download",
+        text: "Open the file's page, press Download and sign in with Google or your email.",
+      });
+    }
+
     const item = await db.getItem(req.params.id);
 
     if (!item || !FILE_TYPES.includes(item.type)) {
@@ -601,11 +756,10 @@ app.get("/api/items/:id/download", async (req, res, next) => {
     }
 
     runInBackground(
-      sendDownloadNotification({ db, req, item }),
+      sendDownloadNotification({ db, req, item, user }),
       "Download notification failed"
     );
 
-    res.set("Cache-Control", "private, no-store");
     return res.redirect(302, downloadUrl.toString());
   } catch (err) {
     next(err);

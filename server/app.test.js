@@ -6,6 +6,15 @@ process.env.ADMIN_PASSWORD = "test-password";
 process.env.JWT_SECRET = "test-secret";
 process.env.NODE_ENV = "test";
 
+const crypto = require("node:crypto");
+const jwt = require("jsonwebtoken");
+const { createUserToken } = require("./userAuth");
+const visitorCookie = `kib_user=${createUserToken({
+  name: "Riya Sharma",
+  email: "riya@example.com",
+  method: "google",
+})}`;
+
 const db = require("./db");
 const notifications = require("./notifications");
 
@@ -107,8 +116,10 @@ test("all notification emails use the Keep In Box brand", async (t) => {
     protocol: "https",
     get: (name) => (name === "host" ? "keepinbox.example" : undefined),
     headers: {},
-    body: { username: "Visitor" },
+    // Whatever the request claims, the alert must use the signed-in account.
+    body: { username: "Typed Name", name: "Typed Name" },
   };
+  const user = { name: "Riya Sharma", email: "riya@example.com", method: "google" };
   const notificationDb = {
     listActiveSubscribers: async () => [
       { email: "user@example.com", unsubscribe_token: "test-token" },
@@ -137,6 +148,7 @@ test("all notification emails use the Keep In Box brand", async (t) => {
     db: notificationDb,
     req,
     item,
+    user,
   });
   await notifications.sendAskUsNotification({
     req,
@@ -147,6 +159,12 @@ test("all notification emails use the Keep In Box brand", async (t) => {
 
   const messages = batches.flat();
   assert.equal(messages.length, 3);
+  const alert = messages.find((message) => /Download alert/.test(message.subject));
+  assert.match(alert.text, /Visitor name: Riya Sharma/);
+  assert.match(alert.text, /Visitor email: riya@example\.com/);
+  assert.match(alert.text, /Signed in with: Google account/);
+  assert.match(alert.html, /Riya Sharma/);
+  assert.doesNotMatch(alert.text + alert.html, /Typed Name|username/i);
   for (const message of messages) {
     assert.equal(message.from, "Keep In Box <updates@example.com>");
     assert.match(message.subject, /Keep In Box/);
@@ -175,6 +193,7 @@ test("all notification emails use the Keep In Box brand", async (t) => {
     db: notificationDb,
     req,
     item,
+    user,
   });
   await notifications.sendAskUsNotification({
     req,
@@ -235,7 +254,7 @@ test("public feed never exposes private files, including with an admin cookie", 
 
   const privateDownloadResponse = await fetch(`${base}/api/items/private-file/download`, {
     method: "POST",
-    headers: { cookie },
+    headers: { cookie: visitorCookie },
   });
   assert.equal(privateDownloadResponse.status, 404);
 
@@ -508,7 +527,17 @@ test("open redirects by storage and is never cached", async (t) => {
   assert.match(r2ViewUrl.searchParams.get("response-content-disposition"), /^inline; filename="My notes\.pdf"/);
   assert.equal(r2ViewUrl.searchParams.get("response-content-type"), "application/pdf");
 
-  const r2Download = await open("r2-item/open?download=1");
+  // Old ?download=1 links lead to the download route, which needs sign-in.
+  const oldLink = await open("r2-item/open?download=1");
+  assert.equal(oldLink.headers.get("location"), "/api/items/r2-item/download");
+  const download = (id, headers = { cookie: visitorCookie }) =>
+    fetch(`${base}/api/items/${id}/download`, { redirect: "manual", headers });
+  const refused = await download("r2-item", {});
+  assert.equal(refused.status, 401);
+  assert.equal(refused.headers.get("location"), null);
+  assert.match(await refused.text(), /sign in/i);
+
+  const r2Download = await download("r2-item");
   assert.match(
     new URL(r2Download.headers.get("location")).searchParams.get("response-content-disposition"),
     /^attachment; filename="My notes\.pdf"/
@@ -519,7 +548,7 @@ test("open redirects by storage and is never cached", async (t) => {
   const b2Url = new URL(b2View.headers.get("location"));
   assert.match(b2Url.host, /backblazeb2\.com$/);
   assert.match(b2Url.pathname, /old-notes\.pdf$/);
-  const b2Download = await open("b2-item/open?download=1");
+  const b2Download = await download("b2-item");
   assert.match(
     new URL(b2Download.headers.get("location")).searchParams.get("response-content-disposition"),
     /^attachment/
@@ -527,7 +556,7 @@ test("open redirects by storage and is never cached", async (t) => {
 
   const cloudView = await open("cloud-item/open");
   assert.equal(cloudView.headers.get("location"), items["cloud-item"].file_url);
-  const cloudDownload = await open("cloud-item/open?download=1");
+  const cloudDownload = await download("cloud-item");
   assert.equal(cloudDownload.headers.get("location"), items["cloud-item"].download_url);
 
   const blobView = await open("blob-item/open");
@@ -567,12 +596,41 @@ test("open redirects by storage and is never cached", async (t) => {
   assert.equal((await viewUrl("link-item")).status, 404);
   assert.equal((await viewUrl("r2-item", {})).status, 403);
 
-  // The download-logging endpoint hands back the same kind of URL.
-  const logged = await fetch(`${base}/api/items/r2-item/download`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name: "Visitor" }),
+  // A video opened as its own page is refused; the player still gets it.
+  items["video-item"] = { id: "video-item", type: "mp4", storage: "r2", key: "1-v.mp4" };
+  const { get } = require("node:http");
+  const navigated = await new Promise((resolve) =>
+    get(`${base}/api/items/video-item/open`, { headers: { "sec-fetch-mode": "navigate" } }, resolve)
+  );
+  navigated.resume();
+  assert.equal(navigated.statusCode, 403);
+  assert.equal((await open("video-item/open")).status, 302);
+
+  // Permanent storage addresses never reach the browser through item details.
+  const details = await (await fetch(`${base}/api/items/cloud-item`)).text();
+  assert.doesNotMatch(details, /cloudinary\.com/);
+
+  // The download button: refused without a session, or with an admin or
+  // tampered token; a name in the body does not help.
+  const post = (cookie) =>
+    fetch(`${base}/api/items/r2-item/download`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify({ name: "Visitor" }),
+    });
+  const adminToken = (await adminCookie(base)).split("=")[1];
+  for (const cookie of [null, `kib_user=${adminToken}`, `${visitorCookie}x`]) {
+    const denied = await post(cookie);
+    assert.equal(denied.status, 401);
+    assert.equal((await denied.json()).downloadUrl, undefined);
+  }
+  // Nor does a visitor's token open the admin side.
+  const asAdmin = await fetch(`${base}/api/admin/storage/usage`, {
+    headers: { cookie: visitorCookie.replace("kib_user", "menu_admin_token") },
   });
+  assert.equal(asAdmin.status, 401);
+
+  const logged = await post(visitorCookie);
   assert.equal(logged.status, 200);
   const loggedUrl = new URL((await logged.json()).downloadUrl);
   assert.equal(loggedUrl.host, "test-account.r2.cloudflarestorage.com");
@@ -708,4 +766,127 @@ test("ask-us form validates input and accepts valid submissions", async (t) => {
   assert.equal(valid.status, 200);
   const data = await valid.json();
   assert.equal(data.ok, true);
+});
+
+test("Google sign-in accepts only genuine tokens issued for this site", async (t) => {
+  const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const other = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const realFetch = global.fetch;
+  process.env.GOOGLE_CLIENT_ID = "client-1.apps.googleusercontent.com";
+  global.fetch = (url, options) =>
+    String(url).includes("googleapis.com/oauth2/v3/certs")
+      ? Promise.resolve(
+          Response.json({ keys: [{ ...pair.publicKey.export({ format: "jwk" }), kid: "k1" }] })
+        )
+      : realFetch(url, options);
+  const server = app.listen(0);
+  t.after(() => {
+    server.close();
+    global.fetch = realFetch;
+    delete process.env.GOOGLE_CLIENT_ID;
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const claims = {
+    iss: "https://accounts.google.com",
+    aud: "client-1.apps.googleusercontent.com",
+    email: "Riya@Gmail.com",
+    email_verified: true,
+    name: "Riya Sharma",
+  };
+  const token = (changes = {}, key = pair.privateKey, options = {}) =>
+    jwt.sign({ ...claims, ...changes }, key, {
+      algorithm: "RS256",
+      keyid: "k1",
+      expiresIn: 600,
+      ...options,
+    });
+  const send = (credential) =>
+    fetch(`${base}/api/auth/google`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ credential }),
+    });
+
+  const ok = await send(token());
+  assert.equal(ok.status, 200);
+  assert.deepEqual((await ok.json()).user, {
+    name: "Riya Sharma",
+    email: "riya@gmail.com",
+    method: "google",
+  });
+  assert.match(ok.headers.get("set-cookie"), /HttpOnly/i);
+  const cookie = ok.headers.get("set-cookie").split(";")[0];
+  const me = await (await fetch(`${base}/api/auth/me`, { headers: { cookie } })).json();
+  assert.equal(me.user.name, "Riya Sharma");
+  assert.equal(me.googleClientId, "client-1.apps.googleusercontent.com");
+
+  const bad = [
+    token({ aud: "another-site" }),
+    token({ iss: "https://evil.example" }),
+    token({ email_verified: false }),
+    token({}, other.privateKey),
+    token({}, pair.privateKey, { expiresIn: -120 }),
+    token({}, pair.privateKey, { keyid: "unknown" }),
+    jwt.sign(claims, "guess", { keyid: "k1" }),
+    "nonsense",
+    undefined,
+  ];
+  for (const credential of bad) assert.equal((await send(credential)).status, 401);
+});
+
+test("email sign-in sends a code and accepts it once", async (t) => {
+  const previousCreateTransport = nodemailer.createTransport;
+  const sent = [];
+  let saved;
+  nodemailer.createTransport = () => ({
+    sendMail: async (message) => sent.push(message),
+    close: () => {},
+  });
+  process.env.ZOHO_EMAIL = "account@example.com";
+  process.env.ZOHO_APP_PASSWORD = "test";
+  db.saveLoginCode = async (record) => {
+    if (saved) return false;
+    saved = record;
+    return true;
+  };
+  db.useLoginCode = async ({ email, codeHash }) => {
+    if (email !== saved.email || codeHash !== saved.codeHash) return null;
+    saved.codeHash = null;
+    return { name: saved.name };
+  };
+  const server = app.listen(0);
+  t.after(() => {
+    server.close();
+    nodemailer.createTransport = previousCreateTransport;
+    delete process.env.ZOHO_EMAIL;
+    delete process.env.ZOHO_APP_PASSWORD;
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (path, body) =>
+    fetch(`${base}/api/auth/email/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  assert.equal((await post("start", { name: "Aman", email: "not-an-email" })).status, 400);
+  assert.equal((await post("start", { name: "", email: "aman@example.com" })).status, 400);
+  assert.equal((await post("start", { name: "Aman Verma", email: "Aman@Example.com" })).status, 200);
+  assert.deepEqual(sent[0].to, ["aman@example.com"]);
+  const code = sent[0].text.match(/\b\d{6}\b/)[0];
+  assert.notEqual(saved.codeHash, code);
+  assert.doesNotMatch(sent[0].text + sent[0].html, /Aman/);
+  assert.equal((await post("start", { name: "Aman Verma", email: "aman@example.com" })).status, 429);
+
+  const wrong = code === "000000" ? "111111" : "000000";
+  assert.equal((await post("verify", { email: "aman@example.com", code: wrong })).status, 401);
+  assert.equal((await post("verify", { email: "someone@example.com", code })).status, 401);
+  const ok = await post("verify", { email: "aman@example.com", code });
+  assert.equal(ok.status, 200);
+  assert.deepEqual((await ok.json()).user, {
+    name: "Aman Verma",
+    email: "aman@example.com",
+    method: "email",
+  });
+  assert.equal((await post("verify", { email: "aman@example.com", code })).status, 401);
 });

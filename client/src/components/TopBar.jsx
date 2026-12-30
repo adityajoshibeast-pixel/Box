@@ -1,29 +1,34 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useUserProfile } from "../userProfile.jsx";
+import { useAccount } from "../account.jsx";
 import AskUsModal from "./AskUsModal.jsx";
 
 export default function TopBar({ title, backTo }) {
-  const { username, requestUsernameChange } = useUserProfile();
+  const { user, ready, openLogin, signOut } = useAccount();
   const [askUsOpen, setAskUsOpen] = useState(false);
 
   return (
     <>
       <header className="topbar">
         <div className="topbar-left">
-          {username && (
-            <button
-              className="username-chip"
-              type="button"
-              onClick={requestUsernameChange}
-              title="Change username"
-              aria-label={`Username: ${username}. Change username`}
-            >
-              <span className="username-avatar" aria-hidden="true">
-                {username.charAt(0).toUpperCase()}
+          {user && (
+            <div className="account-chip" title={user.email}>
+              <span className="account-avatar" aria-hidden="true">
+                {user.name.charAt(0).toUpperCase()}
               </span>
-              <span className="username-chip-text">{username}</span>
-              <span className="username-change-label">Change</span>
+              <span className="account-chip-text">{user.name}</span>
+              <button type="button" className="account-chip-action" onClick={signOut}>
+                Sign out
+              </button>
+            </div>
+          )}
+          {ready && !user && (
+            <button
+              type="button"
+              className="account-chip account-chip-signin"
+              onClick={() => openLogin()}
+            >
+              Sign in
             </button>
           )}
           {backTo && (

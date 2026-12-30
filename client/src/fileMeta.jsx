@@ -45,21 +45,10 @@ export function getStorage(item) {
   return item?.storage || item?.provider || (item?.file_url ? "blob" : "");
 }
 
-// R2 and B2 buckets are private, so their files are opened through the API,
-// which redirects to a freshly signed URL. Older Cloudinary / Vercel Blob
-// files keep using the public URL saved on the item.
-export function getItemUrls(item) {
-  const storage = getStorage(item);
-  if (storage === "r2" || storage === "b2" || !item.file_url) {
-    return {
-      viewUrl: `/api/items/${item.id}/open`,
-      downloadUrl: `/api/items/${item.id}/open?download=1`,
-    };
-  }
-  return {
-    viewUrl: item.file_url,
-    downloadUrl: item.download_url || item.file_url,
-  };
+// Files are always shown through the API, which redirects to wherever the file
+// is stored. Downloads go through api.startDownload, which needs sign-in.
+export function getViewPath(item) {
+  return `/api/items/${item.id}/open`;
 }
 
 export function getLinkHost(url) {

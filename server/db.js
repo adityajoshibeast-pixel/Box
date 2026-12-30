@@ -53,6 +53,7 @@ function warmIndexes(database) {
       database.collection("subsections").createIndex({ section_id: 1, order: 1 }),
       database.collection("items").createIndex({ subsection_id: 1, visibility: 1, order: 1 }),
       database.collection("items").createIndex({ visibility: 1, scheduled_publish_at: 1 }),
+      database.collection("login_codes").createIndex({ purge_at: 1 }, { expireAfterSeconds: 0 }),
     ]).catch((error) => {
       indexesPromise = null;
       console.error("Database index warm-up failed:", error);
@@ -348,6 +349,65 @@ module.exports = {
       { $set: { active: false, updated_at: new Date() } }
     );
     return result.modifiedCount > 0;
+  },
+
+  // ---------- email sign-in codes ----------
+  // One record per address. Returns false when a new code may not be sent yet:
+  // at most one a minute and five an hour, which also limits guessing.
+  async saveLoginCode({ email, name, codeHash }) {
+    const c = await col("login_codes");
+    const now = Date.now();
+    const existing = await c.findOne({ _id: email });
+    const sameHour = existing && now - existing.window_start.getTime() < 60 * 60 * 1000;
+    if (existing && now - existing.sent_at.getTime() < 60 * 1000) return false;
+    if (sameHour && existing.sends >= 5) return false;
+
+    const fields = {
+      name,
+      code_hash: codeHash,
+      attempts: 0,
+      sent_at: new Date(now),
+      expires_at: new Date(now + 10 * 60 * 1000),
+      window_start: sameHour ? existing.window_start : new Date(now),
+      sends: sameHour ? existing.sends + 1 : 1,
+      purge_at: new Date(now + 2 * 60 * 60 * 1000),
+    };
+    // Two requests at once: only one of them may go on to send an email.
+    if (existing) {
+      const result = await c.updateOne(
+        { _id: email, sent_at: existing.sent_at },
+        { $set: fields }
+      );
+      return result.modifiedCount === 1;
+    }
+    try {
+      await c.insertOne({ _id: email, ...fields });
+      return true;
+    } catch (err) {
+      if (err.code === 11000) return false;
+      throw err;
+    }
+  },
+  // Checks a code and uses it up. Every try counts, right or wrong; after
+  // five the code is dead. Returns { name } on success, otherwise null.
+  async useLoginCode({ email, codeHash }) {
+    const c = await col("login_codes");
+    const counted = await c.updateOne(
+      {
+        _id: email,
+        code_hash: { $exists: true },
+        expires_at: { $gt: new Date() },
+        attempts: { $lt: 5 },
+      },
+      { $inc: { attempts: 1 } }
+    );
+    if (counted.modifiedCount !== 1) return null;
+    const row = await c.findOne({ _id: email });
+    const used = await c.updateOne(
+      { _id: email, code_hash: codeHash },
+      { $unset: { code_hash: "" } }
+    );
+    return used.modifiedCount === 1 ? { name: row.name } : null;
   },
 
   // ---------- ask us messages ----------

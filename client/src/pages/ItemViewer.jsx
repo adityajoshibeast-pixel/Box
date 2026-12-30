@@ -1,12 +1,12 @@
-import { useRef, useState, useEffect, lazy, Suspense } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import TopBar from "../components/TopBar.jsx";
 import Watermark from "../components/Watermark.jsx";
 import { ErrorState } from "../components/ViewerStates.jsx";
 import VideoPlayer from "../components/VideoPlayer.jsx";
-import { formatBytes, getItemUrls, Icon, TYPE_LABEL } from "../fileMeta.jsx";
-import { useUserProfile } from "../userProfile.jsx";
+import { formatBytes, getViewPath, Icon, TYPE_LABEL } from "../fileMeta.jsx";
+import { useAccount } from "../account.jsx";
 import { useViewerChrome } from "../viewerChrome.jsx";
 import {
   loadItem,
@@ -29,12 +29,11 @@ function startPdf(item) {
   openPdfSource(item.id);
 }
 
-const NAME_KEY = "viewer_name";
 const TYPE_HEADING = { pdf: "PDF document", img: "Image", mp4: "Video", video: "Video" };
 
 export default function ItemViewer() {
   const { itemId } = useParams();
-  const { username } = useUserProfile();
+  const { user, ready, openLogin } = useAccount();
   const { setHideSignup } = useViewerChrome();
   const location = useLocation();
   // Coming from a list, the file's details are already known, so the page
@@ -46,18 +45,16 @@ export default function ItemViewer() {
   const [item, setItem] = useState(known);
   const [backTo, setBackTo] = useState(() => peekCached(`back:${itemId}`) || "/");
   const [error, setError] = useState("");
-  const [showPrompt, setShowPrompt] = useState(false);
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
   const [mediaState, setMediaState] = useState("loading"); // loading | ready | error
-  const downloadButtonRef = useRef(null);
 
   useEffect(() => {
     let active = true;
     const already = known();
     setItem(already);
     setError("");
+    setDownloadError("");
     setBackTo(peekCached(`back:${itemId}`) || "/");
     setMediaState("loading");
     // Started once per file: the viewer takes over the download it begins.
@@ -104,56 +101,25 @@ export default function ItemViewer() {
     return () => setHideSignup(false);
   }, [item?.type, setHideSignup]);
 
-  // Close the name prompt with Escape and hand focus back to the button.
-  useEffect(() => {
-    if (!showPrompt) return undefined;
-    const onKeyDown = (event) => {
-      if (event.key === "Escape") closePrompt();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showPrompt]);
-
-  const closePrompt = () => {
-    setShowPrompt(false);
-    downloadButtonRef.current?.focus();
-  };
-
-  const doDownload = async (savedName) => {
+  const doDownload = async () => {
     setDownloading(true);
+    setDownloadError("");
     try {
-      const res = await api.logDownload(itemId, savedName);
-      if (res?.downloadUrl) {
-        window.location.href = res.downloadUrl;
-        return;
-      }
+      const { downloadUrl } = await api.startDownload(itemId);
+      window.location.href = downloadUrl;
     } catch (e) {
-      console.warn("Download tracking warning:", e);
+      // Signed out meanwhile, or the session ran out: sign in, then carry on.
+      if (e.status === 401) openLogin(doDownload);
+      else setDownloadError("The download could not start. Please try again.");
     } finally {
       // The browser stays on this page while the file saves.
       window.setTimeout(() => setDownloading(false), 1500);
     }
-    window.location.href = getItemUrls(item).downloadUrl;
   };
 
   const handleDownloadClick = () => {
-    const savedName = localStorage.getItem(NAME_KEY);
-    if (savedName) {
-      doDownload(savedName);
-    } else {
-      setName((current) => current || username || "");
-      setShowPrompt(true);
-    }
-  };
-
-  const confirmDownload = async (e) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-    setBusy(true);
-    localStorage.setItem(NAME_KEY, name.trim());
-    await doDownload(name.trim());
-    setShowPrompt(false);
-    setBusy(false);
+    if (ready && !user) openLogin(doDownload);
+    else doDownload();
   };
 
   if (error) {
@@ -195,7 +161,7 @@ export default function ItemViewer() {
     );
   }
 
-  const { viewUrl } = getItemUrls(item);
+  const viewUrl = getViewPath(item);
   const isPdf = item.type === "pdf";
   const isVideo = item.type === "mp4" || item.type === "video";
   const typeLabel = TYPE_LABEL[item.type] || "File";
@@ -222,7 +188,6 @@ export default function ItemViewer() {
             {/* Only one way to get the file out of the viewer: the tracked,
                emailed Download button below. No raw-URL / new-tab shortcut. */}
             <button
-              ref={downloadButtonRef}
               type="button"
               className="btn btn-primary btn-with-icon btn-download"
               onClick={handleDownloadClick}
@@ -234,6 +199,11 @@ export default function ItemViewer() {
               {sizeLabel && !downloading && <span className="btn-size">{sizeLabel}</span>}
             </button>
           </div>
+          {downloadError && (
+            <p className="slip-error download-error" role="alert">
+              {downloadError}
+            </p>
+          )}
         </section>
 
         {isPdf ? (
@@ -282,46 +252,6 @@ export default function ItemViewer() {
         )}
       </main>
       {!isPdf && <Watermark />}
-
-      {showPrompt && (
-        <div className="name-overlay" onClick={closePrompt}>
-          <form
-            className="name-card"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="name-prompt-title"
-            aria-describedby="name-prompt-hint"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={confirmDownload}
-          >
-            <h3 id="name-prompt-title">Enter your name</h3>
-            <p className="hint" id="name-prompt-hint">
-              We will ask only once and remember your name next time.
-            </p>
-            <label className="sr-only" htmlFor="name-prompt-input">
-              Your name
-            </label>
-            <input
-              id="name-prompt-input"
-              type="text"
-              placeholder="Your name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={80}
-              autoComplete="name"
-              autoFocus
-            />
-            <div className="name-card-actions">
-              <button type="button" className="btn btn-ghost" onClick={closePrompt}>
-                Cancel
-              </button>
-              <button type="submit" className="btn btn-primary" disabled={busy || !name.trim()}>
-                {busy ? "Wait…" : "Download"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 }

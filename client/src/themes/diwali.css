@@ -169,13 +169,13 @@ body {
   letter-spacing: 0.09em;
 }
 
-.viewer-shell .username-chip {
+.viewer-shell .account-chip {
   border-color: rgba(255, 196, 83, 0.3);
   background: rgba(8, 12, 37, 0.86);
   color: #fff3ce;
 }
 
-.viewer-shell .username-avatar {
+.viewer-shell .account-avatar {
   background: linear-gradient(135deg, #ffbd3d, #e36220);
   color: #1a1030;
 }
@@ -345,11 +345,11 @@ body {
   50% { opacity: 1; transform: translateY(-10px) scale(1.2); }
 }
 
-.username-gate {
+.account-gate {
   background: radial-gradient(circle at 50% 16%, rgba(74, 63, 154, 0.75), transparent 42%), #080c25;
 }
 
-.username-card,
+.account-card,
 .name-card,
 .login-card,
 .tree-node,
@@ -436,7 +436,7 @@ body {
 .item-form input,
 .item-form select,
 .schedule-select,
-.username-card input,
+.account-card input,
 .name-card input[type="text"] {
   border-color: rgba(255, 196, 83, 0.28);
   background: #080c25;

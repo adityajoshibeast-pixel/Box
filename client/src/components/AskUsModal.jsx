@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
-import { useUserProfile } from "../userProfile.jsx";
+import { useAccount } from "../account.jsx";
 
 export default function AskUsModal({ isOpen, onClose }) {
-  const { username } = useUserProfile();
+  const { user } = useAccount();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
@@ -13,19 +13,18 @@ export default function AskUsModal({ isOpen, onClose }) {
   const [sentSuccess, setSentSuccess] = useState(false);
   const nameInputRef = useRef(null);
 
-  // Sync initial username when modal opens
+  // Fill in what a signed-in visitor's account already tells us
   useEffect(() => {
     if (isOpen) {
-      if (username && !name) {
-        setName(username);
-      }
+      if (user && !name) setName(user.name);
+      if (user && !email) setEmail(user.email);
       setError("");
       setSentSuccess(false);
       setTimeout(() => {
         nameInputRef.current?.focus();
       }, 50);
     }
-  }, [isOpen, username]);
+  }, [isOpen, user]);
 
   // Handle Escape key to close
   useEffect(() => {
